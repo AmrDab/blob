@@ -539,9 +539,11 @@ async function sendReport(what: string): Promise<{ ok: boolean; text: string }> 
 function uninstall(): { ok: boolean; text: string } {
   const u = os.launcher?.uninstall;
   if (!u) return { ok: false, text: 'Uninstalling is not built for this system yet. Tell the user so, briefly' };
-  const f = u.footprint(homedir(), HOME, OWN), file = join(tmpdir(), `blob-uninstall-${process.pid}.${u.ext}`);
+  const f = u.footprint(homedir(), HOME, OWN);
   try {
-    writeFileSync(file, u.script(f, HOME, port));
+    // a folder of its own with a random name (0700): no other user can put a script there first
+    const file = join(mkdtempSync(join(tmpdir(), 'blob-uninstall-')), `uninstall.${u.ext}`);
+    writeFileSync(file, u.script(f, HOME, port), { mode: 0o700, flag: 'wx' });
     const [cmd, ...args] = u.argv(file);
     spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
   } catch (e) { return { ok: false, text: `Blob could not uninstall itself (${(e as Error).message}). Tell the user so, briefly` }; }
