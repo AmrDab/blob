@@ -7,7 +7,7 @@ import { macAutostart, stableNode } from '../autostart.ts';
 import { macCursor } from '../clickthrough.ts';
 import { macProfile, namedApps } from '../computer.ts';
 import { macKeeper } from '../focus.ts';
-import { macAppNode, macInstall, macOpen, macOpenLater } from '../launcher.ts';
+import { macAppNode, macAppRemoved, macFootprint, macForget, macInstall, macOpen, macOpenLater, posixUninstallScript } from '../launcher.ts';
 import { loadRunningApps, macComeForward, macKeyWatch, macSetup } from '../mac.ts';
 import { macOverlay, protect } from '../overlay.ts';
 import { posix, run } from './posix.ts';
@@ -46,6 +46,10 @@ export const mac: Os = {
   // ~/Applications/Blob.app: Blob is its own app, so the microphone is asked for as Blob
   launcher: {
     install: macInstall,
+    uninstall: {
+      footprint: macFootprint, script: posixUninstallScript, ext: 'sh', argv: file => ['/bin/sh', file],
+      removed: (home, blobHome) => macAppRemoved(home, blobHome), forget: macForget,
+    },
     app: { open: env => macOpen(homedir(), env), later: env => macOpenLater(homedir(), env), inApp: () => process.execPath === macAppNode(homedir()) },
   },
   autostart: { apply: macAutostart, exe: stableNode },

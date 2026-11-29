@@ -159,6 +159,18 @@ permissions you gave it.
 
 A Blob run from a clone of this repository does not update itself: use `git pull`.
 
+## Uninstall
+
+- **Windows:** Settings > Apps > Blob > Uninstall.
+- **macOS:** drag Blob from Applications to the Trash. The next time Blob is installed, it starts new: the old
+  settings go and macOS forgets the permissions it gave the old Blob.
+- **Anywhere:** say "uninstall Blob". Blob asks Yes / No, then closes and removes itself.
+
+An uninstall removes `~/.blob` (settings, memory, shortcuts, reminders, logs), the app entry, the start-at-sign-in
+entry and, on a Mac, Blob's permissions (Accessibility, Screen Recording, Microphone, Input Monitoring), so a new
+install begins with the first run again. Your Claude Code or Codex, its sign-in, and clawdcursor stay: they work
+outside Blob too. The folder you cloned stays as well; delete it yourself.
+
 ## Privacy
 
 - **Watching is learn-only**, and off until you say Yes. Blob notes which app, window title and website are in
@@ -192,7 +204,8 @@ A Blob run from a clone of this repository does not update itself: use `git pull
 
 State in `~/.blob/`: `settings.json`, `memory.md`, `schedule.json`, `shortcuts.json`, `habits.json`, `activity.jsonl`,
 `pair.json`, `logs/` (on a Mac also `blob-app.log`, Blob.app's output), `start.cmd` (Windows, when Blob starts at
-sign-in), what the app entry starts: `launch.cmd` and `launcher.json` (Windows), `launch.sh` (macOS, Linux), and for
+sign-in), what the app entry starts: `launch.cmd` and `launcher.json` (Windows), `launch.sh` (macOS, Linux),
+`uninstall.ps1` (Windows: what Settings > Apps runs), and for
 updates `app/` (the installed versions) and `update.json` (a version you said No to).
 
 ## Develop

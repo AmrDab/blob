@@ -7,7 +7,7 @@ import type { Cursor, Win } from '../clickthrough.ts';
 import type { LoadApps, Profile, Run } from '../computer.ts';
 import type { Bridge } from '../desk.ts';
 import type { FocusKeeper } from '../focus.ts';
-import type { LauncherDeps } from '../launcher.ts';
+import type { Footprint, LauncherDeps } from '../launcher.ts';
 import type { Overlay } from '../overlay.ts';
 import type { Proc } from '../own-ui.ts';
 import type { KeySink } from '../wake.ts';
@@ -86,6 +86,19 @@ export interface Os {
    */
   launcher?: {
     install(d: LauncherDeps): Promise<void>;
+    /**
+     * Uninstall (launcher.ts): what goes (`entries`: the system's entries too), the script that removes it, run by
+     * `argv` from a file ending in `ext`. `removed`: Blob.app was dragged to the Trash (macOS), so this start is a new
+     * install. `forget`: macOS forgets Blob's permissions.
+     */
+    uninstall: {
+      footprint(home: string, blobHome: string, entries: boolean): Footprint;
+      script(f: Footprint, blobHome: string, port: number): string;
+      ext: string;
+      argv(file: string): string[];
+      removed?(home: string, blobHome: string): boolean;
+      forget?(d: LauncherDeps): Promise<void>;
+    };
     app?: { open(env: NodeJS.ProcessEnv): Promise<boolean>; later(env: NodeJS.ProcessEnv): void; inApp(): boolean };
   };
 

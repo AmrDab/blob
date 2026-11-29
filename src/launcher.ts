@@ -13,7 +13,7 @@ import { execFile, spawn, spawnSync } from 'node:child_process';
 import { chmodSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import { type StartCommand, cleanPath, macAppPath, windowsRunValue, windowsScript } from './autostart.ts';
+import { AGENT, RUN_KEY, RUN_NAME, type StartCommand, cleanPath, macAppPath, windowsRunValue, windowsScript } from './autostart.ts';
 
 export const ASSETS = resolve(import.meta.dirname, '..', 'assets');
 export const APP_ID = 'com.blob.app';
@@ -167,16 +167,26 @@ const LNK = '$ErrorActionPreference="Stop";'
   + '$s.Description="Blob";$s.WindowStyle=7;$s.Save();'
   + 'Add-Type -TypeDefinition $env:BLOB_LNK_CS;[BlobLnk]::SetId($env:BLOB_LNK,$env:BLOB_LNK_ID)';
 
-export async function winInstall(d: LauncherDeps, appData: string): Promise<void> {
-  const script = join(d.blobHome, 'launch.cmd'), lnk = winShortcutPath(appData);
-  const text = windowsScript(d.command);
+/** Blob in Settings > Apps, whose Uninstall runs ~/.blob/uninstall.ps1 (the values come in through the environment). */
+const APPS_ENTRY = `$k=$env:BLOB_UNINSTALL_KEY;New-Item -Path $k -Force|Out-Null;Set-ItemProperty $k DisplayName Blob;`
+  + 'Set-ItemProperty $k Publisher Blob;Set-ItemProperty $k DisplayIcon $env:BLOB_LNK_ICON;Set-ItemProperty $k UninstallString $env:BLOB_UNINSTALL;'
+  + 'Set-ItemProperty $k NoModify 1 -Type DWord;Set-ItemProperty $k NoRepair 1 -Type DWord';
+
+/** What Settings > Apps runs for Uninstall. */
+export const winUninstallArgv = (script: string) => ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script];
+export const winUninstallCommand = (script: string) => [...winUninstallArgv(script).slice(0, -1), `"${script}"`].join(' ');
+
+export async function winInstall(d: LauncherDeps, appData: string, port = PORT): Promise<void> {
+  const script = join(d.blobHome, 'launch.cmd'), lnk = winShortcutPath(appData), removal = join(d.blobHome, 'uninstall.ps1');
+  const text = windowsScript(d.command), gone = winUninstallScript(winFootprint(d.blobHome, appData), d.blobHome, port);
   const s = winShortcut(script, d.assets), stamp = join(d.blobHome, 'launcher.json');
-  const want = JSON.stringify({ lnk, ...s, text });
+  const want = JSON.stringify({ lnk, ...s, text, gone });
   if (d.read(stamp) === want && d.exists(lnk)) return;
   d.write(script, text);
-  const ok = await d.run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', LNK], {
+  d.write(removal, gone);
+  const ok = await d.run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `${LNK};${APPS_ENTRY}`], {
     BLOB_LNK: lnk, BLOB_LNK_TARGET: s.target, BLOB_LNK_ARGS: s.args, BLOB_LNK_ICON: s.icon, BLOB_LNK_DIR: d.command.cwd,
-    BLOB_LNK_ID: s.id, BLOB_LNK_CS: LNK_ID,
+    BLOB_LNK_ID: s.id, BLOB_LNK_CS: LNK_ID, BLOB_UNINSTALL_KEY: UNINSTALL_KEY.replace(/^HKCU/, 'HKCU:'), BLOB_UNINSTALL: winUninstallCommand(removal),
   });
   if (ok) d.write(stamp, want);
 }
@@ -209,6 +219,69 @@ export async function linuxInstall(d: LauncherDeps): Promise<void> {
   const text = linuxLauncherScript(d.command, d.path), desk = linuxDesktopEntry(script, join(d.assets, 'blob.png'));
   if (d.read(script) !== text) d.write(script, text, 0o755);
   if (d.read(entry) !== desk) d.write(entry, desk);
+}
+
+// ── uninstall ───────────────────────────────────────────────────────────────
+// Everything of Blob's goes, so a new install starts at the first run again. The user's own Claude Code or Codex, their
+// sign-ins, and clawdcursor stay: they are used outside Blob too. The folder Blob runs from (a clone) stays.
+
+/** The port Blob listens on, when it is free (main.ts). */
+export const PORT = 47615;
+export const UNINSTALL_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Blob';
+
+/**
+ * What an uninstall removes. `entries`: the system's entries too (the user's own Blob; one with BLOB_HOME has none,
+ * and must not take the real one's). `tcc`: macOS forgets Blob's permissions (Accessibility, Screen Recording,
+ * Microphone, Input Monitoring). `registry`: the sign-in value and the Settings > Apps entry.
+ */
+export interface Footprint { files: string[]; tcc: boolean; registry: boolean }
+export const winFootprint = (blobHome: string, appData: string, entries = true): Footprint =>
+  ({ files: [blobHome, ...(entries ? [winShortcutPath(appData)] : [])], tcc: false, registry: entries });
+export const macFootprint = (home: string, blobHome: string, entries = true): Footprint =>
+  ({ files: [blobHome, ...(entries ? [macAppPath(home), join(home, 'Library', 'LaunchAgents', `${AGENT}.plist`)] : [])], tcc: entries, registry: false });
+export const linuxFootprint = (home: string, blobHome: string, entries = true): Footprint =>
+  ({ files: [blobHome, ...(entries ? [join(home, '.local', 'share', 'applications', 'blob.desktop')] : [])], tcc: false, registry: false });
+
+/** Windows: Blob is asked to close, then everything goes (a file the closing Blob still holds is tried again for 5 s). */
+export function winUninstallScript(f: Footprint, blobHome: string, port = PORT): string {
+  const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
+  return [
+    '# Uninstalls Blob. Written by Blob (launcher.ts); Settings > Apps runs it. Claude Code, Codex and clawdcursor stay.',
+    `$body = @{ home = ${q(blobHome)} } | ConvertTo-Json`,
+    `try { Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:${port}/quit' -Headers @{ 'x-blob-show' = '1' } -Body $body -TimeoutSec 3 | Out-Null } catch {}`,
+    `for ($i = 0; $i -lt 30; $i++) { try { $c = New-Object Net.Sockets.TcpClient; $c.Connect('127.0.0.1', ${port}); $c.Close(); Start-Sleep -Milliseconds 500 } catch { break } }`,
+    ...(f.registry ? [`reg delete "${RUN_KEY}" /v ${RUN_NAME} /f 2>$null`, `reg delete "${UNINSTALL_KEY}" /f 2>$null`] : []),
+    `foreach ($p in @(${f.files.map(q).join(', ')})) {`,
+    '  for ($i = 0; $i -lt 10 -and (Test-Path -LiteralPath $p); $i++) {',
+    '    Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction SilentlyContinue',
+    '    if (Test-Path -LiteralPath $p) { Start-Sleep -Milliseconds 500 }',
+    '  }',
+    '}',
+  ].join('\r\n') + '\r\n';
+}
+
+/** macOS and Linux: the same, in sh. macOS forgets the permissions while Blob.app is still there to name them. */
+export function posixUninstallScript(f: Footprint, blobHome: string, port = PORT): string {
+  return [
+    '# Uninstalls Blob. Written by Blob (launcher.ts). Claude Code, Codex and clawdcursor stay.',
+    `curl -s -m 3 -o /dev/null -X POST -H 'x-blob-show: 1' --data-binary ${sh(JSON.stringify({ home: blobHome }))} http://127.0.0.1:${port}/quit`,
+    `i=0; while [ $i -lt 30 ] && curl -s -m 1 -o /dev/null http://127.0.0.1:${port}/; do sleep 0.5; i=$((i+1)); done`,
+    ...(f.tcc ? [`tccutil reset All ${APP_ID}`] : []),
+    `rm -rf ${f.files.map(sh).join(' ')}`,
+  ].join('\n') + '\n';
+}
+
+/**
+ * macOS: Blob.app was dragged to the Trash (it was put in before, and is gone), so this start is a new install: the
+ * old state goes, and once Blob.app is back (macInstall) its old permissions are forgotten (macForget).
+ */
+export const macAppRemoved = (home: string, blobHome: string, exists: (f: string) => boolean = existsSync) =>
+  exists(join(blobHome, 'blob-launch.installed')) && !exists(macAppPath(home));
+
+/** Blob.app is told to Launch Services first: tccutil finds an app by its id only once that knows it. */
+export async function macForget(d: Pick<LauncherDeps, 'home' | 'run'>): Promise<void> {
+  await d.run('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-f', macAppPath(d.home)]);
+  await d.run('tccutil', ['reset', 'All', APP_ID]);
 }
 
 // ── the real system ─────────────────────────────────────────────────────────

@@ -8,7 +8,9 @@ import { winCursor } from '../clickthrough.ts';
 import { windowsApps, windowsProfile } from '../computer.ts';
 import { Bridge } from '../desk.ts';
 import { winKeeper } from '../focus.ts';
-import { APP_ID, ASSETS, winInstall } from '../launcher.ts';
+import { APP_ID, ASSETS, winFootprint, winInstall, winUninstallArgv, winUninstallScript } from '../launcher.ts';
+
+const appData = (home: string) => process.env.APPDATA || join(home, 'AppData', 'Roaming');
 import { winOverlay, winProtect } from '../overlay.ts';
 import { processLister } from '../own-ui.ts';
 import { windowsFront } from '../watch.ts';
@@ -135,7 +137,13 @@ export const win: Os = {
   openApps: (self, procs) => procs && windowsApps(self, procs),   // a window is named by its program
   processes: processLister,
   frontWindow: windowsFront,
-  launcher: { install: d => winInstall(d, process.env.APPDATA || join(d.home, 'AppData', 'Roaming')) },   // the Start menu
+  launcher: {                                       // the Start menu, and Settings > Apps
+    install: d => winInstall(d, appData(d.home)),
+    uninstall: {
+      footprint: (home, blobHome, entries) => winFootprint(blobHome, appData(home), entries), script: winUninstallScript, ext: 'ps1',
+      argv: winUninstallArgv,
+    },
+  },
   appIdentity,
   windowIcon,
   autostart: { apply: windowsAutostart },

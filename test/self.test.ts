@@ -247,6 +247,15 @@ describe('the other self tools', () => {
     expect(hosted).toHaveLength(1);
   });
 
+  it('uninstalls only on Yes, and then the host removes everything', async () => {
+    expect(outcome(await tools().uninstall())).toBe('refused');
+    expect(asked).toEqual(['Uninstall Blob?']);
+    expect(hosted).toEqual([]);
+    answer = true;
+    expect(outcome(await tools().uninstall())).toBe('confirmed');
+    expect(hosted).toEqual([['uninstall', undefined]]);
+  });
+
   it('hands "check for updates" to the host, which looks and asks in its own words', async () => {
     expect(outcome(await tools().update())).toBe('confirmed');
     expect(hosted).toEqual([['update', undefined]]);

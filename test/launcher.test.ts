@@ -5,7 +5,57 @@ import { describe, expect, it } from 'vitest';
 import {
   APP_ID, MIC_REASON, handedOn, linuxDesktopEntry, linuxInstall, linuxLauncherScript, macAppNode, macInfoPlist, macInstall, macLauncher, macOpenArgs, macStart,
   winInstall, winShortcut, winShortcutPath, type LauncherDeps,
+  UNINSTALL_KEY, linuxFootprint, macAppRemoved, macFootprint, macForget, posixUninstallScript, winFootprint, winUninstallArgv, winUninstallCommand, winUninstallScript,
 } from '../src/launcher.ts';
+
+describe('uninstall: everything of Blob\'s goes, so a new install starts at the first run again', () => {
+  const appData = join('H', 'AppData', 'Roaming'), blob = join('H', '.blob');
+
+  it("removes Blob's state and the system's entries; the user's AI and clawdcursor are not touched", () => {
+    expect(winFootprint(blob, appData)).toEqual({ files: [blob, winShortcutPath(appData)], tcc: false, registry: true });
+    expect(macFootprint('H', blob)).toEqual({
+      files: [blob, join('H', 'Applications', 'Blob.app'), join('H', 'Library', 'LaunchAgents', 'com.blob.start.plist')], tcc: true, registry: false,
+    });
+    expect(linuxFootprint('H', blob).files).toEqual([blob, join('H', '.local', 'share', 'applications', 'blob.desktop')]);
+    // a Blob with BLOB_HOME has no entries of its own: only its folder goes
+    expect(macFootprint('H', '/tmp/b', false)).toEqual({ files: ['/tmp/b'], tcc: false, registry: false });
+    for (const text of [winUninstallScript(winFootprint(blob, appData), blob), posixUninstallScript(macFootprint('H', blob), blob), posixUninstallScript(linuxFootprint('H', blob), blob)])
+      expect(text).not.toMatch(/\.claude|\.codex|\.clawdcursor|npm (un|rm)/);
+    expect(winUninstallArgv('C:/a b/u.ps1').at(-1)).toBe('C:/a b/u.ps1');   // a path with a space stays one argument
+    expect(winUninstallCommand('C:/a b/u.ps1')).toBe('powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "C:/a b/u.ps1"');
+  });
+
+  it('Windows: asks Blob to close, waits for it, then removes the sign-in value, the Apps entry and every file', () => {
+    const s = winUninstallScript(winFootprint("H\\it's", appData), "H\\it's", 47615);
+    expect(s).toContain("$body = @{ home = 'H\\it''s' } | ConvertTo-Json");
+    expect(s).toMatch(/Invoke-RestMethod -Method Post -Uri 'http:\/\/127\.0\.0\.1:47615\/quit' -Headers @\{ 'x-blob-show' = '1' \}/);
+    expect(s.indexOf('/quit')).toBeLessThan(s.indexOf('reg delete'));
+    expect(s).toContain('reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v Blob /f');
+    expect(s).toContain(`reg delete "${UNINSTALL_KEY}" /f`);
+    expect(s).toContain(`foreach ($p in @('H\\it''s', '${winShortcutPath(appData).replace(/'/g, "''")}'))`);
+  });
+
+  it('macOS: forgets the permissions while Blob.app is still there, then removes it', () => {
+    const f = macFootprint('/Users/a', '/Users/a/.blob'), s = posixUninstallScript(f, '/Users/a/.blob', 47615);
+    expect(s).toContain(`curl -s -m 3 -o /dev/null -X POST -H 'x-blob-show: 1' --data-binary '{"home":"/Users/a/.blob"}' http://127.0.0.1:47615/quit`);
+    expect(s.indexOf('tccutil reset All com.blob.app')).toBeGreaterThan(s.indexOf('/quit'));
+    expect(s.indexOf('tccutil')).toBeLessThan(s.indexOf('rm -rf'));
+    expect(s).toContain(`rm -rf ${f.files.map(x => `'${x}'`).join(' ')}\n`);
+    expect(posixUninstallScript(linuxFootprint('/home/a', '/home/a/.blob'), '/home/a/.blob')).not.toContain('tccutil');
+  });
+
+  it('macOS: Blob.app dragged to the Trash makes the next start a new install', async () => {
+    const has = (...f: string[]) => (p: string) => f.includes(p);
+    const app = join('H', 'Applications', 'Blob.app'), put = join(blob, 'blob-launch.installed');
+    expect(macAppRemoved('H', blob, has(put))).toBe(true);
+    expect(macAppRemoved('H', blob, has(put, app))).toBe(false);    // still there
+    expect(macAppRemoved('H', blob, has())).toBe(false);            // never put in: a first start
+    const ran: string[] = [];
+    await macForget({ home: 'H', run: async (c, a) => { ran.push([c, ...a].join(' ')); return true; } });
+    expect(ran.at(-1)).toBe('tccutil reset All com.blob.app');
+    expect(ran[0]).toMatch(/lsregister -f /);
+  });
+});
 
 const COMMAND = { exe: '/opt/homebrew/bin/node', args: ['--import', 'file:///Users/a/blob/node_modules/tsx/loader.mjs', "/Users/a/it's/src/main.ts"], cwd: "/Users/a/it's" };
 
@@ -152,6 +202,15 @@ describe('the Start menu (Windows)', () => {
     f.command = { ...COMMAND, cwd: '/elsewhere' };                 // Blob moved: the shortcut follows
     await winInstall(f, appData);
     expect(f.ran).toHaveLength(2);
+  });
+
+  it('puts Blob in Settings > Apps, whose Uninstall runs ~/.blob/uninstall.ps1', async () => {
+    const f = fake();
+    await winInstall(f, appData, 47615);
+    const script = join('H', '.blob', 'uninstall.ps1');
+    expect(f.ran[0].env).toMatchObject({ BLOB_UNINSTALL_KEY: `HKCU:\\${UNINSTALL_KEY.slice(5)}`, BLOB_UNINSTALL: winUninstallCommand(script) });
+    expect(f.ran[0].args.at(-1)).toMatch(/DisplayName Blob.*UninstallString \$env:BLOB_UNINSTALL/);
+    expect(f.files.get(script)).toBe(winUninstallScript(winFootprint(join('H', '.blob'), appData), join('H', '.blob'), 47615));
   });
 
   it('a failed shortcut is tried again at the next start', async () => {

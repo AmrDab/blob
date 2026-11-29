@@ -19,7 +19,7 @@ import { deskTools, ownPids } from './desk.ts';
 import { setAutostart, startCommand, systemAutostart } from './autostart.ts';
 import type { FocusKeeper } from './focus.ts';
 import { habitsFile, record, type Proposal } from './habits.ts';
-import { systemLauncher } from './launcher.ts';
+import { PORT, systemLauncher } from './launcher.ts';
 import { formatRow, logFileName, type LogBody, type LogRow } from './log.ts';
 import { apologizes, complains, lastRequests, postReport, reportText, reportTitle } from './report.ts';
 import { memoryBrief, memoryFile } from './memory.ts';
@@ -57,8 +57,7 @@ const UPDATE_MS = 24 * 60 * 60_000;                 // how often Blob looks for 
 const SCHEDULE = scheduleFile();
 const SCHEDULE_MS = 20_000;                         // how often the host looks for a due reminder or task
 const DIST = resolve(import.meta.dirname, '..', 'dist');
-// A fixed port keeps the page's origin, and so the cached Whisper model, the same across starts; any free port if taken.
-const PORT = 47615;
+// A fixed port (PORT) keeps the page's origin, and so the cached Whisper model, the same across starts; any free port if taken.
 const START = { w: 320, h: 230 };
 // This Blob's own package.json: its version, and its name (`theblob`: the installed package; else a source checkout).
 const PKG = JSON.parse(readFileSync(resolve(import.meta.dirname, '..', 'package.json'), 'utf8')) as { name: string; version: string };
@@ -85,12 +84,20 @@ const BUILD = resolve(import.meta.dirname, '..', 'build.mjs');
 if (existsSync(BUILD)) spawnSync(process.execPath, [BUILD], { cwd: resolve(import.meta.dirname, '..'), stdio: 'inherit', windowsHide: true });
 // The entry the user opens Blob from (launcher.ts), for the user's own Blob: not a test's or a second one's (BLOB_HOME).
 const inApp = !!os.launcher?.app?.inApp();
-if (os.launcher && !process.env.BLOB_HOME && process.env.BLOB_NO_APP !== '1') {
+const OWN = !!os.launcher && !process.env.BLOB_HOME && process.env.BLOB_NO_APP !== '1';   // the user's own Blob, with the system's entries
+// macOS: Blob.app went to the Trash, so this is a new install: the first run comes again, and macOS forgets the old permissions
+const reinstalled = OWN && !!os.launcher?.uninstall.removed?.(homedir(), HOME);
+if (reinstalled) {
+  console.log('Blob: Blob.app was removed since the last start, so Blob starts new');
+  for (const f of os.launcher!.uninstall.footprint(homedir(), HOME, true).files) rmSync(f, { recursive: true, force: true });
+}
+if (os.launcher && OWN) {
   const command = startCommand();
   if (os.autostart?.exe) command.exe = os.autostart.exe(command.exe, process.env.PATH ?? '');
   if (inApp && process.env.BLOB_NODE) command.exe = process.env.BLOB_NODE;   // the Node the app's copy came from
   try { await os.launcher.install(systemLauncher(HOME, command)); }
   catch (e) { console.log(`Blob: the entry to open Blob from was not written (${(e as Error).message})`); }
+  if (reinstalled) await os.launcher.uninstall.forget?.(systemLauncher(HOME, command));
   // macOS: started some other way (a terminal), Blob opens itself as Blob.app, so the microphone is asked for as Blob
   if (os.launcher.app && !process.env.BLOB_APP && await os.launcher.app.open({ ...process.env, ...(UPDATED && { BLOB_UPDATED: UPDATED }) })) {
     console.log(`Blob: opened as Blob.app (its output goes to ${join(LOGS, 'blob-app.log')})`);
@@ -525,11 +532,31 @@ async function sendReport(what: string): Promise<{ ok: boolean; text: string }> 
   return { ok: false, text: 'The report could not be sent (no connection to Blob\'s server); it is saved on this computer in ~/.blob/reports. Tell the user so, briefly' };
 }
 
+/**
+ * "Uninstall Blob": the same removal as Settings > Apps (launcher.ts), from a copy outside ~/.blob, run on its own once
+ * Blob has closed. With BLOB_HOME only that folder goes: the real Blob's entries are not this one's.
+ */
+function uninstall(): { ok: boolean; text: string } {
+  const u = os.launcher?.uninstall;
+  if (!u) return { ok: false, text: 'Uninstalling is not built for this system yet. Tell the user so, briefly' };
+  const f = u.footprint(homedir(), HOME, OWN), file = join(tmpdir(), `blob-uninstall-${process.pid}.${u.ext}`);
+  try {
+    writeFileSync(file, u.script(f, HOME, port));
+    const [cmd, ...args] = u.argv(file);
+    spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  } catch (e) { return { ok: false, text: `Blob could not uninstall itself (${(e as Error).message}). Tell the user so, briefly` }; }
+  caption('Uninstalling Blob. Bye!');
+  setTimeout(quit, 1500);
+  const clone = PKG.name !== 'theblob' ? ` The folder Blob ran from, ${resolve(import.meta.dirname, '..')}, stays: they can delete it.` : '';
+  return { ok: true, text: `Blob is closing and removing itself now: its settings, memory, shortcuts, reminders and logs, its app entry${f.tcc ? ' and its permissions on this Mac' : ''}. Their AI (Claude Code or Codex) and its sign-in stay.${clone} Say goodbye in one short sentence` };
+}
+
 /** What only the host can do for the self server (self-mcp.ts). */
 async function selfAction(body: any): Promise<{ ok: boolean; text: string }> {
   if (body.action === 'report') return sendReport(str(body.what));
   if (body.action === 'save_shortcut') return saveLast();
   if (body.action === 'update') return selfUpdate();
+  if (body.action === 'uninstall') return uninstall();   // the user said Yes on the card
   if (body.action === 'setup') {                    // "use Codex" when it is not set up: the user said Yes on the card
     const b = BRAINS.find(x => x === body.brain);
     if (!b) return { ok: false, text: 'Blob does not know that' };
@@ -723,10 +750,16 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://x');
   if (req.headers.host !== `127.0.0.1:${port}`) { res.writeHead(403).end(); return; }   // no DNS rebinding
   // Blob was opened again: this one comes forward, if it is the same user's (its own header: a web page can't send it)
-  if (req.method === 'POST' && url.pathname === '/show') {
+  // Uninstall (launcher.ts) asks it to close first, the same way
+  if (req.method === 'POST' && (url.pathname === '/show' || url.pathname === '/quit')) {
     if (req.headers['x-blob-show'] !== '1') { res.writeHead(403).end(); return; }
     let home = '';
     try { let s = ''; for await (const c of req) s += c; home = String(JSON.parse(s).home ?? ''); } catch { /* not ours */ }
+    if (url.pathname === '/quit') {
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ quitting: home === HOME }));
+      if (home === HOME) setTimeout(quit, 100);
+      return;
+    }
     const shown = home === HOME;
     if (shown) try { win.show(); caption("I'm here."); } catch { /* the window is still being made */ }
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ shown }));

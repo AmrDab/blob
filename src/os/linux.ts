@@ -1,6 +1,6 @@
 // Linux.
 import { statfsSync } from 'node:fs';
-import { linuxInstall } from '../launcher.ts';
+import { linuxFootprint, linuxInstall, posixUninstallScript } from '../launcher.ts';
 import { linuxOverlay, protect } from '../overlay.ts';
 import { posix, run } from './posix.ts';
 import type { Os } from './types.ts';
@@ -18,7 +18,10 @@ export const linux: Os = {
   isLocal(path) {
     try { return !NET_FS.has(Number(statfsSync(path).type)); } catch { return false; }
   },
-  launcher: { install: linuxInstall },               // the app menu
+  launcher: {                                        // the app menu
+    install: linuxInstall,
+    uninstall: { footprint: linuxFootprint, script: posixUninstallScript, ext: 'sh', argv: file => ['/bin/sh', file] },
+  },
   hideFromCapture: protect,
   overlay: linuxOverlay,
   dockGap: 56,

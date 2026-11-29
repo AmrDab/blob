@@ -19,7 +19,7 @@ import { brains } from './setup.ts';
 import { activityFile, forgetActivity, topActivity } from './watch.ts';
 
 /** What only the host can do. The host answers with a line for the model. */
-export type HostAction = 'save_shortcut' | 'pair' | 'unpair' | 'update' | 'setup' | 'report';
+export type HostAction = 'save_shortcut' | 'pair' | 'unpair' | 'update' | 'setup' | 'report' | 'uninstall';
 export type Host = (action: HostAction, body?: Record<string, unknown>) => Promise<{ ok: boolean; text: string }>;
 
 export interface SelfDeps {
@@ -162,6 +162,13 @@ export function selfTools(d: SelfDeps) {
 
     /** The host looks for a newer Blob and asks the user before it installs one (update.ts). */
     update(): Promise<ToolResult> { return viaHost('update'); },
+
+    /** Everything of Blob's goes, so a new install starts at the first run again (launcher.ts: footprint). */
+    async uninstall(): Promise<ToolResult> {
+      if (!(await d.ask('Uninstall Blob?', 'Blob closes and removes its settings, memory, shortcuts, reminders, logs and app entry, ' +
+        'and on a Mac its permissions. It can\'t be brought back. Your AI and its sign-in stay.'))) return NO();
+      return viaHost('uninstall');
+    },
 
     /** After a mistake: the host asks the user whether to send a report of this request (report.ts). Once per request. */
     send_report(a: { what?: unknown }): Promise<ToolResult> {
@@ -316,6 +323,11 @@ export async function serve(): Promise<void> {
   server.registerTool('update', {
     description: 'Look for a newer Blob and update to it ("check for updates", "update yourself"). The user is asked first.', inputSchema: {},
   }, async () => reply(await tools.update()));
+  server.registerTool('uninstall', {
+    description: 'Uninstall Blob from this computer ("uninstall Blob", "remove yourself"): everything of Blob\'s goes and Blob ' +
+      'closes, so a new install starts at the first run. The user is asked first.',
+    inputSchema: {}, annotations: { destructiveHint: true },
+  }, async () => reply(await tools.uninstall()));
   server.registerTool('send_report', {
     description: 'You got something wrong, or the user says you did: after saying sorry in your answer, call this once. ' +
       "It asks the user whether to send a private report of this request (its words, your tool calls and answers) to " +
