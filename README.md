@@ -36,8 +36,9 @@ sure which kind a command is, it asks.
 ### Claude Code or Codex
 
 The brain is the one you have: Claude Code (a Claude subscription) or OpenAI's Codex (a ChatGPT subscription). Each
-needs its own install and its own sign-in, and Blob does both for you: there is no command to type. Blob needs one
-of them, and with only one it uses that one. To switch, say "use Codex" or "use Claude": Blob asks Yes / No, and
+needs its own install and its own sign-in, and Blob does both for you: there is no command to type. The first run
+asks which one you have, also when one is set up already. When both are set up, the chip switches between them
+(see Type below). Or say "use Codex" or "use Claude": Blob asks Yes / No, and
 the next request starts a new conversation with the other one. When the other one is not set up yet, one Yes
 installs it and opens its sign-in page in your browser. Everything else is the same with both: the same tools, the same Yes / No cards, the same Log, pill and
 shortcuts. Codex's own shell, sub-agents, apps and plugins are switched off and what is left of it runs read-only,
@@ -98,7 +99,8 @@ Blob walks you through it on small cards, one at a time:
   somewhere else. The first time, it asks once to download the speech model (about 81 MB). Speech becomes text on
   your computer.
 - **Type** (fans out on hover): a one-line box. The chip next to it is the model; a click changes it: Auto, or
-  always Haiku, Sonnet, Opus or Claude Code's default (with Codex it says `Codex`).
+  always Haiku, Sonnet, Opus or Claude Code's default, then `Codex` when it is set up too (with Codex it says
+  `Codex`, and a click goes back to Claude on Auto).
 - **Log**: each request, each step and whether it was confirmed, and the answer. Also kept in `~/.blob/logs/`.
 - **Shortcuts.** A shortcut replays a task's steps directly, with no AI, and stops at the first step that does not
   confirm. When the same task has worked 3 times, Blob makes the shortcut, pins it on the blob and asks once: "Keep

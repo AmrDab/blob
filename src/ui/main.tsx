@@ -80,6 +80,7 @@ function App() {
   const [browsing, setBrowsing] = useState(false);            // the + view: every saved shortcut, to pin or remove
   const [model, setModel] = useState<Model>('auto');          // the settings' model: a click on the chip changes it
   const [codex, setCodex] = useState(false);                  // the brain is Codex: it runs its own default model, so the chip only says so
+  const [brains, setBrains] = useState<string[]>([]);           // the AIs set up and signed in: the chip switches between them
   const [voice, setVoice] = useState(true);
   const [first, setFirst] = useState<{ onboarded: boolean; cards: FirstRun[] }>({ onboarded: true, cards: [] });
   const [step, setStep] = useState(0);                         // the first-run card that is up
@@ -114,7 +115,7 @@ function App() {
       if (e.type === 'reminder-done') setReminders(r => r.filter(x => x.id !== e.id));
       if (e.type === 'ask-done') setAsks(a => a.filter(x => x.id !== e.id));
       if (e.type === 'settings') {
-        setModel(e.model); setCodex(e.brain === 'codex'); setVoice(e.voice);
+        setModel(e.model); setCodex(e.brain === 'codex'); setBrains(e.ready ?? []); setVoice(e.voice);
         micOfLauncher.current = e.micOfLauncher;
         canRestart.current = e.restart;
         // the phone's card comes once, also after the first run (for someone onboarded before phones were on)
@@ -537,7 +538,13 @@ function App() {
               </div>
             </Slot>
             <Slot observe>
-              <button className="card chip" data-card="chip" title="Model" onClick={() => { if (!codex) void post('/model', { model: MODELS[(MODELS.indexOf(model) + 1) % MODELS.length], stay: true }); }}>{codex ? 'Codex' : LABEL[model]}</button>
+              <button className="card chip" data-card="chip" title="Model" onClick={() => {
+                // Auto, Haiku, Sonnet, Opus, Default, then Codex when it is set up too, and from Codex back to Auto
+                const next = MODELS.indexOf(model) + 1;
+                if (codex) { if (brains.includes('claude')) { void post('/model', { model: 'auto', stay: true }); void post('/brain', { brain: 'claude' }); } }
+                else if (next === MODELS.length && brains.includes('codex')) void post('/brain', { brain: 'codex' });
+                else void post('/model', { model: MODELS[next % MODELS.length], stay: true });
+              }}>{codex ? 'Codex' : LABEL[model]}</button>
             </Slot>
           </div>
         )}

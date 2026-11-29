@@ -112,6 +112,25 @@ describe('one-tap setup, with a fake runner', () => {
     } finally { setup.unreachable(false); }
   });
 
+  it('asks at the first run which AI to use, also when one is set up already, and a tap on that one runs nothing', async () => {
+    pc = { ...pc, claude: false, signedIn: false, codex: true, codexSignedIn: true, clawdcursor: true };
+    setup.askAI();
+    try {
+      const card = (await runChecks('win32', run, home, codex, 'claude'))[0];
+      expect(card).toMatchObject({ id: 'brain', ok: false, label: 'Which AI do you have?', tap: 'Claude', tap2: 'ChatGPT', ready: ['codex'] });
+      expect(card.text).toMatch(/ChatGPT is set up on this computer already/);
+      ran = [];
+      expect(await fix('brain', run, 'win32', 'codex', codex, 'claude')).toBe(true);
+      expect(ran.join('\n')).not.toMatch(/install|npm|login$|--claudeai/);   // no install, no browser
+      expect((await runChecks('win32', run, home, codex, 'claude'))[0]).toMatchObject({ id: 'brain', ok: true });
+      // a tap on the other one sets that one up instead
+      setup.askAI(); ran = [];
+      expect(await fix('brain', run, 'win32', 'claude', codex, 'claude')).toBe(true);
+      expect(ran.filter(l => /install\.ps1|--claudeai/.test(l))).toHaveLength(2);
+      expect((await runChecks('win32', run, home, codex, 'claude'))[0]).toMatchObject({ ok: true, ready: ['claude', 'codex'] });
+    } finally { setup.askAI(false); }
+  });
+
   it('one tap on ChatGPT installs Codex with npm and goes straight on to its sign-in', async () => {
     pc = { ...pc, claude: false, signedIn: false };
     expect(await fix('brain', run, 'win32', 'codex', codex, 'claude')).toBe(true);

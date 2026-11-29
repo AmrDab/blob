@@ -36,7 +36,7 @@ import { loadSchedule, saveSchedule, scheduleFile, stamp, tick, type Entry } fro
 import { ASK, BRAINS, BRAIN_NAME, FIRST_RUN, SettingsStore, WHAT, blobHome, offerPair, parseValue, type BrainName, type Model } from './settings.ts';
 import { MAX_PINNED, MAX_SHORTCUTS } from './shared.ts';
 import { loadShortcuts, nameFrom, saveOffer, saveQuestion, saveShortcuts, type Shortcut } from './shortcuts.ts';
-import { aiCheck, fix, fixNote, macNeeds, pickBrain, probe, runChecks, signedOut, unreachable, type Check } from './setup.ts';
+import { aiCheck, askAI, fix, fixNote, macNeeds, pickBrain, probe, runChecks, signedOut, unreachable, type Check } from './setup.ts';
 import { firstName, greeting, wakeMatcher } from './wake.ts';
 import { install, installed, latest, newer, question as updateQuestion, skip, switchTo, systemUpdate, toOffer } from './update.ts';
 import { Watcher, activityFile, clawdcursorReader } from './watch.ts';
@@ -146,7 +146,7 @@ const brainNow = () => pickBrain(settings.get().brain, ready);
 function sendSettings(): void {
   const s = settings.get();
   send({
-    type: 'settings', brain: brainNow(), model: s.model, voice: s.voice, onboarded: s.onboarded, offerPair: offerPair(s, !!RELAY),
+    type: 'settings', brain: brainNow(), ready, model: s.model, voice: s.voice, onboarded: s.onboarded, offerPair: offerPair(s, !!RELAY),
     micOfLauncher: !!os.micOfLauncher && !inApp, restart: !!os.launcher?.app && !inApp,
     firstRun: FIRST_RUN.filter(key => (key !== 'startAtLogin' || os.autostart) && (key !== 'heyBlob' || os.keyWatch)).map(key => ({ key, title: ASK[key], text: WHAT[key] })),
   });
@@ -576,9 +576,9 @@ async function runShortcut(s: Shortcut): Promise<void> {
 async function check(tryOut = !settings.get().onboarded): Promise<Check[]> {
   try {
     const checks = await runChecks();
-    const was = brainNow();
+    const was = ready.join();
     ready = checks.find(c => c.id === 'brain')?.ready ?? [];
-    if (brainNow() !== was) sendSettings();           // only the other brain is ready: the chip shows it
+    if (ready.join() !== was) sendSettings();         // the chip shows the brain in use, and switches only between ready ones
     send({ type: 'setup', checks });
     // The cards are up already; a sign-in that only looked fine brings the sign-in card a moment later.
     if (tryOut && await probe(settings.get().brain, ready, WORK)) return check(false);
@@ -640,6 +640,11 @@ async function post(path: string, body: any): Promise<void> {
       const m = parseValue('model', body.model);
       if (m !== undefined) settings.set('model', m as Model);
       if (body.stay !== true) focus.restore();     // from the open Type box: keep typing there
+      return;
+    }
+    case '/brain': {                                // the chip, past Default or back from Codex: only to one that is set up
+      const b = BRAINS.find(x => x === body.brain);
+      if (b && ready.includes(b)) settings.set('brain', b);
       return;
     }
     case '/cancel': brain.cancel(); return;
@@ -999,6 +1004,7 @@ function listen(on: boolean): void {
 }
 listen(settings.get().heyBlob);
 settings.onChange((now, changed) => { if (changed.includes('heyBlob')) listen(now.heyBlob); });
+if (!settings.get().onboarded) askAI();             // the first run asks which AI, also when one is set up already
 void check();
 
 // ── exit ─────────────────────────────────────────────────────────────────────

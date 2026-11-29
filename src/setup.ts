@@ -88,11 +88,19 @@ export function unreachable(on = true): void {
   if (on) probed = false;                            // the next sign-in is tried out again
 }
 
-/** The card that connects an AI: which one the user has, when none is installed or the one there did not answer. */
+/**
+ * The first run asks which AI to use, also when one is set up already: Blob does not pick for the user. A tap that
+ * connects one ends it (fix). Kept only while Blob runs.
+ */
+let choose = false;
+export function askAI(on = true): void { choose = on; }
+
+/** The card that connects an AI: which one the user has, at the first run, when none is installed, or when the one there did not answer. */
 export function aiCheck(platform: string, installed: boolean, ready: BrainName[] = []): Check {
   const again = installed && unreached;
+  const there = ready.map(b => (b === 'claude' ? 'Claude' : 'ChatGPT')).join(' and ');
   return {
-    id: 'brain', ok: installed && !unreached, label: again ? 'Connect your AI' : 'Which AI do you have?', ready,
+    id: 'brain', ok: installed && !unreached && !choose, label: again ? 'Connect your AI' : 'Which AI do you have?', ready,
     fix: osFor(platform).claudeInstall,
     alt: 'npm i -g @openai/codex',
     tap: 'Claude', tap2: 'ChatGPT',
@@ -101,7 +109,8 @@ export function aiCheck(platform: string, installed: boolean, ready: BrainName[]
         'opens for you to sign in.'
       : 'Blob thinks with your own Claude or ChatGPT subscription. Tap the one you have: Blob installs what it needs ' +
         '(about a minute), then your browser opens for you to sign in. With Claude, Blob then sends one short test ' +
-        'message to make sure the sign-in works. It uses your subscription, once.',
+        'message to make sure the sign-in works. It uses your subscription, once.' +
+        (there ? ` ${there} ${ready.length > 1 ? 'are' : 'is'} set up on this computer already: a tap on it connects it at once.` : ''),
   };
 }
 
@@ -215,7 +224,8 @@ export async function fix(id: string, run: Runner = shell, platform: string = os
   fixNote = '';
   const sys = osFor(platform);
   if (id === 'brain') {
-    const { has } = await brains(platform, run, codex, claude);
+    const { has, ready } = await brains(platform, run, codex, claude);
+    if (ready.includes(want) && !unreached) { choose = false; return true; }   // set up and signed in already: nothing to run
     // installed but it did not answer: its installer again, which repairs a broken copy, then the sign-in
     if ((!has[want] || unreached) && !(want === 'codex' ? await npmInstall('@openai/codex', run, sys) : (await run(...sys.shell.argv(sys.claudeInstall, {}), 300_000)).ok)) return false;
     return fix('signin', run, platform, want, codex, claude);
@@ -226,7 +236,7 @@ export async function fix(id: string, run: Runner = shell, platform: string = os
     const b = has[want] ? want : BRAINS.find(x => has[x]);
     if (!b) return false;
     const ok = (await (b === 'codex' ? run(cx.command, [...cx.args, 'login'], 300_000) : run(cl, ['auth', 'login', '--claudeai'], 300_000))).ok;
-    if (ok) { lost.delete(b); unreached = false; }   // it signed in and saved it: the next run is the proof
+    if (ok) { lost.delete(b); unreached = false; choose = false; }   // it signed in and saved it: the next run is the proof
     return ok;
   }
   if (id === 'clawdcursor') return npmInstall('clawdcursor', run, sys);
