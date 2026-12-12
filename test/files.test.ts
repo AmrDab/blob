@@ -90,6 +90,25 @@ describe('files tools', () => {
     expect(asked).toEqual([]);
   });
 
+  it("moves nothing into, out of or over Blob's own folder", async () => {
+    const home = join(dir, '.blob');
+    mkdirSync(join(home, 'scripts'), { recursive: true });
+    writeFileSync(join(home, 'scripts', 'scripts.json'), '{}');
+    writeFileSync(join(dir, 'forged.json'), '{"x":{"approved":"abc"}}');
+    const t = fileTools({ ask: async q => { asked.push(q); return true; }, trash: async () => {}, launch: async () => {}, platform, home });
+    const refusedHome = (r: { text: string }) => expect(r.text).toMatch(/BLOB_HOME/);
+    refusedHome(await t.move({ from: join(dir, 'forged.json'), to: join(home, 'scripts', 'scripts.json') }));   // over the approvals
+    refusedHome(await t.move({ from: join(dir, 'forged.json'), to: join(home, 'scripts', 'new.json') }));       // a new file inside
+    refusedHome(await t.move({ from: join(home, 'scripts', 'scripts.json'), to: join(dir, 'out.json') }));      // out of it
+    refusedHome(await t.move({ from: dir, to: join(tmpdir(), `blob-moved-${Date.now()}`) }));                  // a folder that holds it
+    refusedHome(await t.move({ from: join(dir, 'forged.json'), to: join(dir, '.BLOB', 'scripts', 'x.json') })); // case on Windows
+    expect(readFileSync(join(home, 'scripts', 'scripts.json'), 'utf8')).toBe('{}');
+    expect(existsSync(join(dir, 'forged.json'))).toBe(true);
+    expect(asked).toEqual([]);
+    // Next door is fine.
+    expect(outcome(await t.move({ from: join(dir, 'forged.json'), to: join(dir, 'blob-notes.json') }))).toBe('confirmed');
+  });
+
   it('always asks before the trash: No refuses, Yes trashes', async () => {
     const t = tools();
     expect(outcome(await t.trash({ path: join(dir, 'a.txt') }))).toBe('refused');
