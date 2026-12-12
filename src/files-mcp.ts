@@ -63,8 +63,8 @@ function realish(p: string): string {
 
 export function fileTools(deps: FileDeps) {
   const sys = osFor(deps.platform ?? os.id), bin = sys.trashName;
-  const folded = (deps.platform ?? os.id) !== 'linux';      // Windows and macOS paths ignore case
-  const norm = (p: string) => { const r = resolve(realish(p)); return folded ? r.toLowerCase() : r; };
+  // Case is ignored everywhere: Windows and macOS paths ignore it, and refusing ~/.BLOB on Linux costs nothing.
+  const norm = (p: string) => resolve(realish(p)).toLowerCase();
   const home = norm(deps.home ?? blobHome());
   const within = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep);
   return {
