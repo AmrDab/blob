@@ -180,7 +180,11 @@ before is kept (to go back, start its `node_modules/theblob/cli.js` with Node); 
 fails, Blob says so and stays as it was. On a Mac, Blob.app itself is not changed by an update, so macOS keeps the
 permissions you gave it.
 
-A Blob run from a clone of this repository does not update itself: use `git pull`.
+A Blob run from a clone of this repository updates from GitHub the same way: at start and once a day it fetches
+`main`, and when there is a newer commit and Blob is idle, a card asks "A new Blob is out. Update now?". On Yes it
+pulls, runs `npm install` if the dependencies changed, builds, and starts again ("Updated to the newest Blob"). If any
+step fails, the clone goes back to where it was. A clone on another branch, or with commits of its own, is never
+offered an update: it is a developer's.
 
 ## Uninstall
 

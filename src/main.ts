@@ -41,7 +41,7 @@ import { MAX_PINNED, MAX_SHORTCUTS } from './shared.ts';
 import { loadShortcuts, nameFrom, saveOffer, saveQuestion, saveShortcuts, type Shortcut } from './shortcuts.ts';
 import { aiCheck, askAI, fix, fixNote, macNeeds, pickBrain, probe, runChecks, signedOut, unreachable, type Check } from './setup.ts';
 import { firstName, greeting, wakeMatcher } from './wake.ts';
-import { install, installed, latest, newer, question as updateQuestion, skip, switchTo, systemUpdate, toOffer } from './update.ts';
+import { gitInstall, gitOffer, gitQuestion, install, installed, latest, newer, question as updateQuestion, restartAs, skip, skipped, switchTo, systemGit, systemUpdate, toOffer } from './update.ts';
 import { Watcher, activityFile, clawdcursorReader } from './watch.ts';
 
 const HOME = blobHome();
@@ -491,6 +491,10 @@ function shareComputer(): { ok: boolean; text: string } {
 
 // ── updates (update.ts) ──────────────────────────────────────────────────────
 const updates = systemUpdate(HOME, PKG);
+// a clone of the repository (with its build script) updates from GitHub; the npm package from npm
+const ROOT = resolve(import.meta.dirname, '..');
+const git = !installed(updates) && existsSync(join(ROOT, '.git')) && existsSync(BUILD) ? systemGit(ROOT) : null;
+const updateQ = (version: string) => (git ? gitQuestion : updateQuestion(version));
 let updating = false;
 let offered = '';                                   // the version whose offer is waiting or up
 /** No run, and no card or question open. */
@@ -503,14 +507,16 @@ async function update(version: string): Promise<void> {
   updating = true;
   caption('Updating…');
   try {
-    const cli = await install(updates, version);
+    if (git) await gitInstall(git, updates, ROOT, version);
+    const cli = git ? '' : await install(updates, version);
     while (brain.busy || replaying) await new Promise(r => setTimeout(r, 1000));
-    switchTo(updates, cli);
+    if (git) restartAs(updates, startCommand().args);
+    else switchTo(updates, cli);
     quit();
   } catch (e) {
     updating = false;
     console.log(`Blob: the update to ${version} failed: ${(e as Error).message}`);
-    caption(`The update to ${version} did not work. Nothing changed.`);
+    caption(`The update${git ? '' : ` to ${version}`} did not work. Nothing changed.`);
   }
 }
 
@@ -518,16 +524,16 @@ async function update(version: string): Promise<void> {
 function offerUpdate(version: string): void {
   if (updating) { offered = ''; return; }
   if (!idle()) { setTimeout(() => offerUpdate(version), 60_000).unref(); return; }
-  void questions.offer(updateQuestion(version), KEEP_MS).then(yes => {
+  void questions.offer(updateQ(version), KEEP_MS).then(yes => {
     offered = '';
     if (yes) void update(version);
     else if (yes === false) skip(updates, version);
   });
 }
 
-/** At start and once a day. Never in a source checkout. */
+/** At start and once a day. A clone with changes of its own is never offered one (update.ts: gitOffer). */
 async function checkUpdate(): Promise<void> {
-  const version = await toOffer(updates);
+  const version = git ? await gitOffer(git, skipped(updates)) : await toOffer(updates);
   if (!version || offered) return;
   offered = version;
   offerUpdate(version);
@@ -535,8 +541,15 @@ async function checkUpdate(): Promise<void> {
 
 /** "Check for updates", "update yourself" (the self server): looks now, and asks Yes. */
 async function selfUpdate(): Promise<{ ok: boolean; text: string }> {
-  if (!installed(updates)) return { ok: true, text: 'This Blob runs from its source folder, so it does not update itself. Tell the user so.' };
   if (updating) return { ok: true, text: 'Blob is updating already.' };
+  if (git) {
+    const next = await gitOffer(git, '');
+    if (!next) return { ok: true, text: 'There is no newer Blob to update to (or this copy has changes of its own). Tell the user so.' };
+    if (!(await questions.ask(gitQuestion))) return { ok: false, text: 'the user said No (or did not answer); nothing changed' };
+    void update(next);
+    return { ok: true, text: 'Blob is updating now and starts again by itself when that is done. Tell the user so.' };
+  }
+  if (!installed(updates)) return { ok: true, text: 'This Blob runs from its source folder, so it does not update itself. Tell the user so.' };
   const version = await latest(updates);
   if (!version) return { ok: false, text: 'Blob could not look for a newer version. Tell the user so' };
   if (!newer(version, PKG.version)) return { ok: true, text: `Blob ${PKG.version} is the newest version.` };
@@ -929,7 +942,7 @@ if (settings.get().phonePaired !== !!savedRoom) setPaired(!!savedRoom);
 
 // Updated: say so, and point the sign-in entry at this version (Blob.app, the Start menu and the app menu were at start).
 if (UPDATED) {
-  answer(`Updated to ${PKG.version}.`);
+  answer(UPDATED === PKG.version ? 'Updated to the newest Blob.' : `Updated to ${PKG.version}.`);
   if (settings.get().startAtLogin) void applyAutostart(true);
 }
 void checkUpdate();

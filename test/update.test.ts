@@ -3,7 +3,7 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Questions } from '../src/ask.ts';
-import { LATEST, cliOf, install, installed, latest, newer, question, skip, skipped, switchTo, testSource, toOffer, type UpdateDeps } from '../src/update.ts';
+import { LATEST, cliOf, gitInstall, gitOffer, install, installed, latest, newer, question, restartAs, skip, skipped, switchTo, testSource, toOffer, type Git, type UpdateDeps } from '../src/update.ts';
 
 const HOME = join('H', '.blob'), NODE = join('N', 'bin', 'node'), NPM = join('N', 'npm-cli.js');
 const dirOf = (v: string) => join(HOME, 'app', v);
@@ -196,5 +196,60 @@ describe('when the offer may show', () => {
     expect(await asked).toBe(true);
     expect(await offer).toBe(false);
     expect(q.waiting).toBe(false);
+  });
+});
+
+describe('a clone of the repository updates from GitHub', () => {
+  const HEAD = 'a'.repeat(40), NEXT = 'b'.repeat(40), ROOT = join('R', 'blob');
+  /** git as a table: each command's output, undefined for a failure. Every call is kept. */
+  function fakeGit(o: Record<string, string | undefined> = {}) {
+    const calls: string[] = [];
+    const table: Record<string, string | undefined> = {
+      'rev-parse --abbrev-ref HEAD': 'main\n', 'fetch --quiet origin main': '', 'rev-parse HEAD': `${HEAD}\n`,
+      'rev-parse FETCH_HEAD': `${NEXT}\n`, [`merge-base --is-ancestor ${HEAD} ${NEXT}`]: '',
+      [`merge --ff-only --quiet ${NEXT}`]: '', [`diff --name-only ${HEAD} ${NEXT}`]: 'src/main.ts\n', [`reset --keep ${HEAD}`]: '', ...o,
+    };
+    const git: Git = async args => { const k = args.join(' '); calls.push(k); return k in table ? table[k] : undefined; };
+    return { git, calls };
+  }
+
+  it('offers the newest commit on main when it is a plain fast-forward, and not one the user said No to', async () => {
+    expect(await gitOffer(fakeGit().git, '')).toBe(NEXT);
+    expect(await gitOffer(fakeGit().git, NEXT)).toBeUndefined();
+    expect(await gitOffer(fakeGit({ 'rev-parse FETCH_HEAD': `${HEAD}\n` }).git, '')).toBeUndefined();                // up to date
+  });
+
+  it('never offers one to a developer\'s clone (another branch, commits of its own) or when GitHub can\'t be reached', async () => {
+    const other = fakeGit({ 'rev-parse --abbrev-ref HEAD': 'feat/x\n' });
+    expect(await gitOffer(other.git, '')).toBeUndefined();
+    expect(other.calls).not.toContain('fetch --quiet origin main');                                                 // not even a fetch
+    expect(await gitOffer(fakeGit({ [`merge-base --is-ancestor ${HEAD} ${NEXT}`]: undefined }).git, '')).toBeUndefined();
+    expect(await gitOffer(fakeGit({ 'fetch --quiet origin main': undefined }).git, '')).toBeUndefined();
+  });
+
+  it('installs: a fast-forward and a build; npm install only when the dependencies changed', async () => {
+    const f = fake({ pkg: { name: 'blob', version: '0.2.0' } }), g = fakeGit();
+    await gitInstall(g.git, f.d, ROOT, NEXT);
+    expect(g.calls).toContain(`merge --ff-only --quiet ${NEXT}`);
+    expect(f.ran).toEqual([[NODE, join(ROOT, 'build.mjs')]]);
+    const f2 = fake({ pkg: { name: 'blob', version: '0.2.0' } });
+    await gitInstall(fakeGit({ [`diff --name-only ${HEAD} ${NEXT}`]: 'package-lock.json\nsrc/a.ts\n' }).git, f2.d, ROOT, NEXT);
+    expect(f2.ran[0]).toEqual([NODE, NPM, 'install', '--prefix', ROOT, '--no-audit', '--no-fund']);
+  });
+
+  it('a failed build or npm install puts the clone back where it was; local changes in the way change nothing', async () => {
+    const f = fake({ pkg: { name: 'blob', version: '0.2.0' } }), g = fakeGit();
+    f.state.checkOk = false;                                                                                          // the build fails
+    await expect(gitInstall(g.git, f.d, ROOT, NEXT)).rejects.toThrow('did not build');
+    expect(g.calls.at(-1)).toBe(`reset --keep ${HEAD}`);
+    const blocked = fakeGit({ [`merge --ff-only --quiet ${NEXT}`]: undefined });
+    await expect(gitInstall(blocked.git, fake().d, ROOT, NEXT)).rejects.toThrow('local changes');
+    expect(blocked.calls.some(c => c.startsWith('reset'))).toBe(false);
+  });
+
+  it('starts again from the same command, after this one quits', () => {
+    const f = fake({ pkg: { name: 'blob', version: '0.2.0' } });
+    restartAs(f.d, ['--import', 'tsx', join(ROOT, 'src', 'main.ts')], 42);
+    expect(f.started).toEqual([{ exe: NODE, args: ['--import', 'tsx', join(ROOT, 'src', 'main.ts')], env: { BLOB_UPDATED: '0.2.0', BLOB_UPDATED_PID: '42' } }]);
   });
 });

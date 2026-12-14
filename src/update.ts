@@ -2,7 +2,7 @@
 // sent but that request), offers it on a Yes card, installs it into a folder of its own (~/.blob/app/<version>: no
 // admin rights, no terminal) and starts it once this one has quit. The folder of the version before stays, for a
 // rollback by hand; older ones go.
-// Only the installed npm package does this (scripts/pack.mjs names it `theblob`): a source checkout updates with git.
+// That is the installed npm package (scripts/pack.mjs names it `theblob`); a source checkout updates from GitHub (below).
 // Everything that touches the system is passed in, so tests use fakes.
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -35,8 +35,8 @@ export interface UpdateDeps {
   removeDir(dir: string): void;
   /** Where npm's npm-cli.js is, for a Node at this path (os.npmCli). */
   npmCli(node: string): string;
-  /** Runs a program to its end; false when it failed. */
-  run(exe: string, args: string[]): Promise<boolean>;
+  /** Runs a program to its end (in `cwd` when given); false when it failed. */
+  run(exe: string, args: string[], cwd?: string): Promise<boolean>;
   /** Starts a program that carries on when this one has quit, with these variables added. */
   start(exe: string, args: string[], env: Record<string, string>): void;
 }
@@ -127,7 +127,53 @@ export async function install(d: UpdateDeps, version: string): Promise<string> {
 export const switchTo = (d: UpdateDeps, cli: string, pid: number = process.pid): void =>
   d.start(d.node, [cli], { BLOB_UPDATED: d.pkg.version, BLOB_UPDATED_PID: String(pid) });
 
+// ── a source checkout: updates from GitHub ──────────────────────────────────
+// A clone of the repository on `main` asks GitHub for the newest commit (git fetch: at start and once a day) and
+// offers it on the same Yes card. Only a plain fast-forward is offered: a clone with commits of its own, or on another
+// branch, is a developer's, and stays theirs. Installing pulls, runs npm install when the dependencies changed, and
+// builds; anything failing puts the clone back where it was. Blob then starts again from the same command.
+
+/** git in the clone: its output, or undefined when it failed. */
+export type Git = (args: string[]) => Promise<string | undefined>;
+
+export const gitQuestion = 'A new Blob is out. Update now?';
+
+/** The commit to offer: newer than this one, a fast-forward from it, and not one the user said No to. */
+export async function gitOffer(git: Git, skippedId: string): Promise<string | undefined> {
+  if ((await git(['rev-parse', '--abbrev-ref', 'HEAD']))?.trim() !== 'main') return undefined;
+  if ((await git(['fetch', '--quiet', 'origin', 'main'])) === undefined) return undefined;
+  const head = (await git(['rev-parse', 'HEAD']))?.trim(), next = (await git(['rev-parse', 'FETCH_HEAD']))?.trim();
+  if (!head || !next || head === next || next === skippedId) return undefined;
+  if ((await git(['merge-base', '--is-ancestor', head, next])) === undefined) return undefined;   // commits of its own
+  return next;
+}
+
+/** Moves the clone to `next`, with its dependencies and a fresh build. Throws why not, with the clone as it was. */
+export async function gitInstall(git: Git, d: UpdateDeps, root: string, next: string): Promise<void> {
+  const head = (await git(['rev-parse', 'HEAD']))?.trim();
+  if (!head) throw new Error('git could not read this version');
+  if ((await git(['merge', '--ff-only', '--quiet', next])) === undefined) throw new Error('git could not move to the new version (local changes in the way?)');
+  const back = async (why: string) => { await git(['reset', '--keep', head]); throw new Error(why); };
+  if (/^package(-lock)?\.json$/m.test((await git(['diff', '--name-only', head, next])) ?? '')) {
+    const npm = npmOf(d);
+    if (!npm || !(await d.run(d.node, [npm, 'install', '--prefix', root, '--no-audit', '--no-fund'], root))) await back('npm install failed');
+  }
+  if (!(await d.run(d.node, [join(root, 'build.mjs')], root))) await back('the new version did not build');
+}
+
+/** Starts this Blob again from the same command; it waits for this one to quit. The caller quits now. */
+export const restartAs = (d: UpdateDeps, args: string[], pid: number = process.pid): void =>
+  d.start(d.node, args, { BLOB_UPDATED: d.pkg.version, BLOB_UPDATED_PID: String(pid) });
+
 // ── the real system ─────────────────────────────────────────────────────────
+
+/** git in a folder, with no prompt for a password (the repository is public). */
+export const systemGit = (root: string): Git => args => new Promise(res => {
+  let out = '';
+  const p = spawn('git', args, { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], timeout: 60_000, env: { ...shellEnv(), GIT_TERMINAL_PROMPT: '0' } });
+  p.stdout.on('data', (b: Buffer) => { out += b.toString('utf8'); });
+  p.on('error', () => res(undefined)).on('close', code => res(code === 0 ? out : undefined));
+});
 
 export function systemUpdate(blobHome: string, pkg: UpdateDeps['pkg'], env: NodeJS.ProcessEnv = process.env): UpdateDeps {
   return {
@@ -146,7 +192,7 @@ export function systemUpdate(blobHome: string, pkg: UpdateDeps['pkg'], env: Node
     removeDir: dir => { try { rmSync(dir, { recursive: true, force: true }); } catch { /* it stays: a few MB */ } },
     npmCli: os.npmCli,
     // npm and the new version's check get none of Blob's own variables
-    run: (exe, args) => new Promise(res => spawn(exe, args, { windowsHide: true, stdio: 'ignore', timeout: INSTALL_MS, env: shellEnv(env) })
+    run: (exe, args, cwd) => new Promise(res => spawn(exe, args, { cwd, windowsHide: true, stdio: 'ignore', timeout: INSTALL_MS, env: shellEnv(env) })
       .on('error', () => res(false)).on('close', code => res(code === 0))),
     // Without BLOB_APP: on macOS the new version writes its own start and opens itself as Blob.app (main.ts).
     // Detached: on Windows Node ends a child that is not when its parent exits, and this parent is about to.
