@@ -48,8 +48,9 @@ export function callLine(tool: string, a: Record<string, unknown>): string {
 }
 
 export class RemoteHost {
-  private allowed = false;          // the person said Yes to this session
-  private open = false;             // ...and its connection is here now
+  private allowed = '';             // the session id the person said Yes to (remote-proto.ts: 'hi')
+  private sid = '';                 // the session id of the connection here now ('' before its hi)
+  private open = false;             // the approved session's connection is here now
   private asking = false;
   private offAt = 0;
   private tools: ToolInfo[] = OWN_TOOLS;
@@ -58,7 +59,7 @@ export class RemoteHost {
   private over = false;
 
   constructor(private d: HostDeps) {
-    d.link.on('phone', on => void (on ? this.joined() : this.left()));
+    d.link.on('phone', on => { if (!on) this.left(); });            // a connection counts once it says hi
     d.link.on('message', m => void this.got(m as AgentMsg));
     d.link.on('unpaired', why => this.finish(why === 'expired' ? 'expired' : 'unpaired'));
   }
@@ -66,11 +67,17 @@ export class RemoteHost {
   private now(): number { return (this.d.now ?? Date.now)(); }
   private post(m: HostMsg): void { this.d.link.post(m); }
 
-  private async joined(): Promise<void> {
+  /**
+   * A connection said hi with its session id. Only the session the person said Yes to skips the question, and only
+   * back within a minute: the id is random per session and travels encrypted, so another holder of the link can't
+   * show it. Anything else is asked about again, and a Yes goes only to the session that was asked about.
+   */
+  private async joined(sid: string): Promise<void> {
     if (this.over) return;
-    const back = this.allowed && this.now() - this.offAt < (this.d.graceMs ?? GRACE_MS);
+    this.sid = sid;
+    const back = !!this.allowed && sid === this.allowed && this.now() - this.offAt < (this.d.graceMs ?? GRACE_MS);
     if (!back) {
-      this.allowed = false;
+      this.allowed = '';
       if (this.asking) return;
       this.asking = true;
       this.post({ t: 'wait' });
@@ -79,11 +86,13 @@ export class RemoteHost {
       this.asking = false;
       if (this.over) return;
       if (!yes) { this.post({ t: 'no' }); return this.end('refused'); }
-      this.allowed = true;
+      if (this.sid !== sid) return this.end('refused');         // another connection took the asker's place: no Yes for it
+      this.allowed = sid;
       if (!this.screen && this.d.screen) {
         this.screen = this.d.screen();
         this.tools = [...OWN_TOOLS, ...(await this.screen.list().catch(() => []))];
       }
+      if (this.over || this.sid !== sid) { this.offAt = this.now(); return; }   // it dropped meanwhile: a minute to come back
     }
     this.open = true;
     this.post({ t: 'ok', tools: this.tools });
@@ -92,6 +101,7 @@ export class RemoteHost {
   }
 
   private left(): void {
+    this.sid = '';
     if (!this.open) return;
     this.open = false;
     this.offAt = this.now();
@@ -100,10 +110,11 @@ export class RemoteHost {
 
   private async got(m: AgentMsg): Promise<void> {
     if (this.over) return;
-    if (m.t === 'bye') return this.end('bye');
+    if (m.t === 'hi') { if (typeof m.sid === 'string' && /^[\w-]{22}$/.test(m.sid) && !this.sid) void this.joined(m.sid); return; }
+    if (m.t === 'bye') return this.sid && this.sid === this.allowed ? this.end('bye') : undefined;
     if (m.t !== 'call' || typeof m.id !== 'string' || typeof m.tool !== 'string') return;
     const args = m.args && typeof m.args === 'object' ? m.args : {};
-    if (!this.open || !this.allowed) {
+    if (!this.open || !this.allowed || this.sid !== this.allowed) {
       this.post({ t: 'result', id: m.id, content: [{ type: 'text', text: 'Not allowed: the person at this computer has not said Yes.' }], isError: true });
       return;
     }

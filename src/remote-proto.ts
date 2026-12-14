@@ -6,6 +6,7 @@ import { b64url, unb64url } from './pair-crypto.ts';
 
 /** What the session sends. */
 export type AgentMsg =
+  | { t: 'hi'; sid: string }                                          // first, on each connection: the session's own random id
   | { t: 'call'; id: string; tool: string; args: Record<string, unknown> }
   | { t: 'bye' };                                                     // the session is over
 

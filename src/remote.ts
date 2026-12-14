@@ -31,6 +31,7 @@ export class Remote extends EventEmitter<{ state: [State]; tools: [ToolInfo[]] }
   private timer: ReturnType<typeof setTimeout> | undefined;
   private over = false;
   private n = 0;
+  private readonly sid = randomB64url(16);          // random per session, never in the link: a reconnect proves it is still us
 
   constructor(private link: { site: string; room: string; secret: string }, private o: { open?: (url: string) => Socket; log?: (s: string) => void } = {}) { super(); }
 
@@ -70,7 +71,9 @@ export class Remote extends EventEmitter<{ state: [State]; tools: [ToolInfo[]] }
       return;
     }
     if (isHello(data)) {
-      if (!this.ch) this.ch = await this.keys!.channel(data);
+      if (this.ch) return;
+      this.ch = await this.keys!.channel(data);
+      this.send({ t: 'hi', sid: this.sid });         // this session's own id: Blob's Yes is bound to it
       return;
     }
     if (!this.ch) return;

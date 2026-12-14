@@ -75,6 +75,8 @@ describe("the host: one Yes per connection, then Blob's tools", () => {
     now: () => now, ...more,
   });
   const tick = () => new Promise(r => setTimeout(r, 0));
+  const A = 'a'.repeat(22), B = 'b'.repeat(22);
+  const join = (sid: string) => { link.fire('phone', true); link.fire('message', { t: 'hi', sid }); };
   beforeEach(() => { link = fakeLink(); answers = []; asked = 0; logs = []; using = []; ended = []; now = 0; });
 
   it('asks when a session connects; on Yes it gets the tools, and its calls run and go to the Log', async () => {
@@ -82,7 +84,7 @@ describe("the host: one Yes per connection, then Blob's tools", () => {
     host();
     link.fire('message', { t: 'call', id: '0', tool: 'bash', args: { command: 'ls' } });   // before anyone is there
     expect(link.posted[0]).toMatchObject({ t: 'result', id: '0', isError: true });
-    link.fire('phone', true);
+    join(A);
     await tick(); await tick();
     expect(asked).toBe(1);
     expect(link.posted[1]).toEqual({ t: 'wait' });
@@ -105,7 +107,7 @@ describe("the host: one Yes per connection, then Blob's tools", () => {
     vi.useFakeTimers();
     try {
       host();
-      link.fire('phone', true);
+      join(A);
       await vi.advanceTimersByTimeAsync(0);
       expect(link.posted).toEqual([{ t: 'wait' }, { t: 'no' }]);
       expect(ended).toEqual(['refused']);
@@ -118,15 +120,15 @@ describe("the host: one Yes per connection, then Blob's tools", () => {
   it('a dropped connection back within a minute keeps its Yes; later it is asked again', async () => {
     answers = [true, true];
     host();
-    link.fire('phone', true); await tick(); await tick();
+    join(A); await tick(); await tick();
     link.fire('phone', false);
     expect(using).toEqual([true, false]);
     now = 30_000;
-    link.fire('phone', true); await tick();
+    join(A); await tick();
     expect(asked).toBe(1);
     link.fire('phone', false);
     now = 200_000;
-    link.fire('phone', true); await tick(); await tick();
+    join(A); await tick(); await tick();
     expect(asked).toBe(2);
   });
 
@@ -135,7 +137,7 @@ describe("the host: one Yes per connection, then Blob's tools", () => {
     try {
       answers = [true];
       const h = host({ idleMs: 5000 });
-      link.fire('phone', true);
+      join(A);
       await vi.advanceTimersByTimeAsync(0);
       await vi.advanceTimersByTimeAsync(5000);
       expect(ended).toEqual(['idle']);
@@ -148,11 +150,51 @@ describe("the host: one Yes per connection, then Blob's tools", () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(link.posted.length).toBe(n);
     } finally { vi.useRealTimers(); }
-    link = fakeLink(); ended = [];
+    link = fakeLink(); ended = []; answers = [true];
     host();
+    link.fire('message', { t: 'bye' });                              // from no approved session: nothing
+    expect(ended).toEqual([]);
+    join(A); await tick(); await tick();
     link.fire('message', { t: 'bye' });
     expect(ended).toEqual(['bye']);
     expect(link.unpaired).toBe(1);
+  });
+
+  it('another holder of the link, connecting in the minute after a drop, is asked about and does not get the Yes', async () => {
+    answers = [true];                                                 // the second question gets No
+    host();
+    join(A); await tick(); await tick();
+    link.fire('phone', false);
+    now = 10_000;
+    join(B); await tick(); await tick();
+    expect(asked).toBe(2);
+    expect(ended).toEqual(['refused']);
+    link.fire('message', { t: 'call', id: 'x', tool: 'bash', args: { command: 'id' } });
+    await tick();
+    expect(logs).toEqual([]);
+  });
+
+  it('a connection that takes the asker\'s place while the question is open gets nothing from the Yes', async () => {
+    let yes: (v: boolean) => void = () => {};
+    host({ approve: () => { asked++; return new Promise(r => { yes = r; }); } });
+    join(A); await tick();
+    link.fire('phone', false);
+    join(B); await tick();                                             // asked once: the question is still open
+    yes(true); await tick(); await tick();
+    expect(asked).toBe(1);
+    expect(link.posted.some(m => m.t === 'ok')).toBe(false);
+    expect(ended).toEqual(['refused']);
+  });
+
+  it('calls before the hi, or a malformed hi, get nothing', async () => {
+    answers = [true];
+    host();
+    link.fire('phone', true);
+    link.fire('message', { t: 'hi', sid: 'short' });
+    link.fire('message', { t: 'call', id: '1', tool: 'bash', args: { command: 'id' } });
+    await tick();
+    expect(asked).toBe(0);
+    expect(link.posted).toEqual([expect.objectContaining({ t: 'result', id: '1', isError: true })]);
   });
 
   it('the Log line is the command, or the path or pattern', () => {
