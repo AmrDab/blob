@@ -55,6 +55,17 @@ await build({
   logLevel: 'warning',
 });
 cpSync('src/desk-bridge.ps1', 'dist/desk-bridge.ps1');
+// Remote access, the AI session's side (remote.ts): an MCP server whose tools run on another computer's Blob.
+await build({
+  stdin: { contents: "import { serve } from './src/remote.ts'; void serve();", resolveDir: import.meta.dirname, loader: 'ts' },
+  outfile: 'dist/remote.mjs',
+  bundle: true,
+  ...SERVER,
+  format: 'esm',
+  platform: 'node',
+  target: 'node20',
+  logLevel: 'warning',
+});
 // The pill relay clawdcursor starts with Node in place of its own pill (brain.ts): Node built-ins only.
 await build({
   stdin: { contents: "import { main } from './src/pill-host.ts'; main();", resolveDir: import.meta.dirname, loader: 'ts' },

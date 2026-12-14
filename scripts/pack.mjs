@@ -12,7 +12,7 @@ const out = join(root, 'release', 'npm');
 const app = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const NATIVE = ['koffi', '@webviewjs/webview'];
 
-for (const f of ['index.html', 'main.js', 'files-mcp.mjs', 'self-mcp.mjs', 'desk-mcp.mjs', 'pill-host.mjs', 'desk-bridge.ps1']) {
+for (const f of ['index.html', 'main.js', 'files-mcp.mjs', 'self-mcp.mjs', 'desk-mcp.mjs', 'pill-host.mjs', 'remote.mjs', 'desk-bridge.ps1']) {
   if (!existsSync(join(root, 'dist', f))) { console.error(`dist/${f} is missing: run node build.mjs first`); process.exit(1); }
 }
 rmSync(out, { recursive: true, force: true });
@@ -35,7 +35,8 @@ cpSync(join(root, 'assets'), join(out, 'assets'), { recursive: true });   // the
 cpSync(join(root, 'LICENSE'), join(out, 'LICENSE'));
 
 writeFileSync(join(out, 'cli.js'), `#!/usr/bin/env node
-// theblob: starts Blob. --version prints the version; --check loads the native parts and exits (no window).
+// theblob: starts Blob. --version prints the version; --check loads the native parts and exits (no window);
+// remote "<link>" is the MCP server an AI session uses to work on another computer's Blob (dist/remote.mjs).
 import { existsSync, readFileSync } from 'node:fs';
 
 const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
@@ -45,6 +46,7 @@ if (Number(process.versions.node.split('.')[0]) < 24) {
   process.exit(1);
 }
 if (arg === '--version' || arg === '-v') console.log(version);
+else if (arg === 'remote') { process.argv.splice(2, 1); await import('./dist/remote.mjs'); }
 else if (arg === '--check') {
   await import('koffi');
   await import('@webviewjs/webview');

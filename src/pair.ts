@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path';
 import { renderSVG } from 'uqr';
 import { CLOSE, isHello, pairKeys, parseFragment, randomB64url, type Channel, type PairKeys, type PcMsg, type PhoneMsg, type RelayMsg } from './pair-crypto.ts';
+import { Joiner, Pacer, split } from './remote-proto.ts';
 import { blobHome } from './settings.ts';
 
 /** A pairing. Saving these values keeps the phone paired across restarts. */
@@ -55,6 +56,7 @@ type Events = {
   reply: [reply: Reply];                                         // its answer to an ask that is open
   stop: [];                                                      // the phone pressed Stop
   unpaired: [why: 'unpaired' | 'expired' | 'refused'];           // over: unpaired, QR never used, or another PC took the room
+  message: [msg: any];                                           // anything else from the other side (remote access: remote-host.ts)
 };
 /** What Pairing needs of a WebSocket (the global one; a fake in tests). */
 export interface Socket {
@@ -75,6 +77,8 @@ export class Pairing extends EventEmitter<Events> {
   private tries = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private over = false;
+  private joiner = new Joiner();
+  private pacer = new Pacer();
 
   /** `file`: where the pairing is saved, deleted when the pairing ends. `open`: makes the socket (tests). */
   constructor(readonly info: RoomInfo, private o: { file?: string; open?: (url: string) => Socket } = {}) { super(); }
@@ -118,18 +122,21 @@ export class Pairing extends EventEmitter<Events> {
       return;
     }
     if (!this.ch) return;
-    const m: PhoneMsg = await this.ch.open(data);
+    const m: PhoneMsg = this.joiner.add(await this.ch.open(data));
+    if (!m) return;                                  // a part of a long message: more to come
     if (m.t === 'req') this.emit('request', { id: String(m.id), text: String(m.text) });
     else if (m.t === 'stop') this.emit('stop');
     else if (m.t === 'reply' && this.asks.delete(String(m.id))) {   // a reply to anything else is dropped
       this.emit('reply', { id: String(m.id), yes: m.yes, choice: m.choice, text: m.text });
-    }
+    } else if (m.t !== 'reply') this.emit('message', m);
   }
 
   /** The phone left, or a new connection begins: the old keys are dropped. */
   private gone(): void {
     if (!this.ch) return;
     this.ch = null;
+    this.joiner = new Joiner();
+    this.pacer.clear();
     this.emit('phone', false);
   }
 
@@ -143,10 +150,16 @@ export class Pairing extends EventEmitter<Events> {
     this.emit('unpaired', why);
   }
 
-  private send(msg: PcMsg): void {
+  private send(msg: PcMsg): void { this.post(msg); }
+
+  /** Any message to the other side: a long one in parts, and never faster than the relay allows. */
+  post(msg: object): void {
     const { ws, ch } = this;
     if (!ws || !ch) return;
-    void ch.seal(msg).then(frame => { if (ws.readyState === OPEN) ws.send(frame); });
+    for (const m of split(msg, randomB64url(9))) {
+      const sealed = ch.seal(m);                     // sealed now, in order; sent in the same order
+      this.pacer.push(() => void sealed.then(frame => { if (this.ws === ws && ws.readyState === OPEN) ws.send(frame); }));
+    }
   }
 
   /** 'working' while a task runs (with an optional line of text), 'ready' when Blob can take a request. */

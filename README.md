@@ -145,6 +145,29 @@ is at `/phone/` there). To run your own, deploy `relay/` (a small Cloudflare Wor
 in `phone/`) and name it in `BLOB_RELAY`. `BLOB_RELAY=''` turns phones off: Blob then says plainly that phone pairing
 isn't set up.
 
+## Let an AI use this computer
+
+An AI session on another computer (Claude Code, or any agent that speaks MCP) can work on a computer that has Blob:
+run commands, read and change files, and use the screen and apps. That computer does not need Claude Code.
+
+1. On the computer to be used, say "let an AI use this computer". A card shows a link and a Copy button.
+2. On the AI's computer, add the link as an MCP server (the link goes in quotes):
+
+   ```
+   claude mcp add remote -- npx -y theblob remote "<link>"
+   ```
+
+   From a clone of this repository (after `npm run build`): `claude mcp add remote -- node <clone>/dist/remote.mjs "<link>"`.
+
+3. When the session first connects, Blob asks "An AI wants to use this computer … Allow?". On Yes the session gets
+   `bash`, `read_file`, `write_file`, `edit_file`, `glob`, `grep` and the screen tools, and runs them as you. On No the
+   link stops working.
+
+While a session works, the card says "An AI is using this computer", every step shows in the Log, and Stop ends it
+at once. It also ends after an hour with no step, when the session closes, or when Blob closes. An unused link ends
+after 10 minutes, and an ended link never works again: for the next session, ask for a new one. The connection goes through the same relay as your phone,
+encrypted end to end: the relay forwards bytes it cannot read.
+
 ## Updates
 
 A Blob installed from npm (`npx theblob`) updates itself. When it starts, and once a day, it asks npm for the newest

@@ -67,6 +67,8 @@ function App() {
   const [rows, setRows] = useState<LogRow[]>([]);
   const [shortcuts, setShortcuts] = useState<ShortcutInfo[]>([]);
   const [qr, setQr] = useState<string | null>(null);         // the phone pairing code, as an SVG
+  const [remote, setRemote] = useState<{ link?: string; on: boolean } | null>(null);   // remote access: the link to give, or a session at work
+  const [copied, setCopied] = useState(false);
   const [asks, setAsks] = useState<{ id: string; question: string; detail?: string }[]>([]);
   const [reminders, setReminders] = useState<{ id: string; text: string; at: string }[]>([]);   // each stays until dismissed
   const [checks, setChecks] = useState<Check[]>([]);
@@ -122,6 +124,7 @@ function App() {
         setFirst({ onboarded: e.onboarded, cards: [...(e.onboarded ? [] : e.firstRun), ...(e.offerPair ? [PAIR_CARD] : [])] });
       }
       if (e.type === 'qr') setQr(e.svg);
+      if (e.type === 'remote') { setRemote(e.remote); setCopied(false); }
       if (e.type === 'wake') {                      // "hey Blob" typed in another app: the Type box, open and empty, with the keyboard
         typed.current = ''; setText(''); setTypeHint(e.text); setTypeOpen(true);
         setTimeout(() => typeInput.current?.focus(), 50);
@@ -146,8 +149,8 @@ function App() {
   const asking = ready ? first.cards[step] : undefined;
   useEffect(() => { if (ready && step >= first.cards.length) void post('/firstrun', { done: true }); }, [ready, step, first.cards.length]);
   // What can be tapped on the cards: when it changes, taps wait a moment (settle.ts).
-  const settled = useSettled(`${need?.id}|${asks[0]?.id}|${asking?.key}|${!!qr}`);
-  const big = typeOpen || logOpen || !!qr || asks.length > 0 || reminders.length > 0 || !!need || !!asking || !!micProblem;
+  const settled = useSettled(`${need?.id}|${asks[0]?.id}|${asking?.key}|${!!qr}|${remote?.on}`);
+  const big = typeOpen || logOpen || !!qr || !!remote || asks.length > 0 || reminders.length > 0 || !!need || !!asking || !!micProblem;
   const arcs = browsing ? (shortcuts.length > MAX_PINNED ? 2 : 1) : shortcuts.some(s => s.pinned) ? 1 : 0;
   const box = BOX[arcs];
   // The window is as tall as the cards need (at least room for a three-line caption) plus the bubble's box.
@@ -526,6 +529,23 @@ function App() {
               {/* shapes only, hidden from accessibility: the code is for a camera, never for a program reading the screen */}
               <div className="code" aria-hidden="true" dangerouslySetInnerHTML={{ __html: qr }} />
               <div className="row"><button className="btn" onClick={() => void post('/pair/close')}>Close</button></div>
+            </div>
+          </Slot>
+        )}
+        {remote && (
+          <Slot observe>
+            <div className="card ask" data-card="remote">
+              <Title text={remote.on ? 'An AI is using this computer' : 'Let an AI use this computer'} wait={wait} />
+              {remote.on
+                ? <div>Every step it takes is in the Log. Stop ends it, and the link no longer works.</div>
+                : <>
+                    <div>Give this link to the AI session. Blob asks you before it can do anything. Unused, it ends in 10 minutes.</div>
+                    {remote.link && <Command text={remote.link} />}
+                  </>}
+              <div className="row">
+                <button className="btn" onClick={() => void post('/remote/stop')}>{remote.on ? 'Stop' : 'Cancel'}</button>
+                {!remote.on && remote.link && <button className="btn strong" onClick={() => void copyText(remote.link!).then(setCopied)}>{copied ? 'Copied' : 'Copy'}</button>}
+              </div>
             </div>
           </Slot>
         )}

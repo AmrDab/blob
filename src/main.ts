@@ -26,6 +26,9 @@ import { memoryBrief, memoryFile } from './memory.ts';
 import { os } from './os/index.ts';
 import type { Overlay } from './overlay.ts';
 import { keepOwnUiFile } from './own-ui.ts';
+import { RemoteHost } from './remote-host.ts';
+import { remoteLink } from './remote-proto.ts';
+import { clawdScreen, runOwn } from './remote-tools.ts';
 import { Pairing, createRoom, loadRoom, pairFile, qrSvg, qrUrl, saveRoom, type Reply, type RoomInfo } from './pair.ts';
 import { persona } from './persona.ts';
 import { scriptsBrief, scriptsDir } from './scripts.ts';
@@ -454,13 +457,45 @@ function closeQr(say?: string): void {
   if (say) caption(say);
 }
 
+// ── remote access (remote-host.ts) ───────────────────────────────────────────
+// "Let an AI use this computer": a room of its own on the relay, its link on a card for the person to give the AI
+// session, one Yes when the session connects, then a banner with Stop while it works. Not saved: a restart ends it.
+let remote: RemoteHost | null = null;
+const remoteCard = (r: { link?: string; on: boolean } | null) => send({ type: 'remote', remote: r });
+
+function shareComputer(): { ok: boolean; text: string } {
+  if (!RELAY) return { ok: false, text: "Remote access isn't set up on this computer (no relay). Tell the user so, plainly" };
+  if (remote) return { ok: false, text: 'A link (or a session) is on the bubble already: the user can press Stop there to end it' };
+  const info = createRoom(RELAY);
+  const p = new Pairing(info);
+  const link = remoteLink(info.site, info.room, info.secret);
+  const r = remote = new RemoteHost({
+    link: p,
+    approve: () => questions.ask('An AI wants to use this computer: run commands, change files and use the screen, as you, until you press Stop. Allow?', 5 * 60_000),
+    run: (tool, args) => runOwn(tool, args),
+    screen: clawdScreen,
+    log: (tool, line, ok) => row({ kind: 'call', tool: 'remote', action: tool, outcome: ok ? 'ok' : 'error', line }),
+    using: on => { remoteCard(on ? { on: true } : { link, on: false }); if (on) caption('An AI is using this computer.'); },
+    ended: why => {
+      if (remote === r) remote = null;
+      remoteCard(null);
+      caption({ stopped: 'Stopped: the AI can no longer use this computer.', refused: 'Not allowed. The link no longer works.',
+        idle: 'The AI session ended after an hour with nothing to do.', bye: 'The AI session is over.',
+        expired: 'The link expired unused.', unpaired: 'The AI session ended.' }[why]);
+    },
+  });
+  void p.connect().catch(() => { r.stop(); });
+  remoteCard({ link, on: false });
+  return { ok: true, text: 'The link is on the bubble now, with a Copy button. The user gives it to the AI session; when that session connects, Blob asks them Yes or No first. Unused, the link ends in 10 minutes. Do not repeat or guess the link' };
+}
+
 // ── updates (update.ts) ──────────────────────────────────────────────────────
 const updates = systemUpdate(HOME, PKG);
 let updating = false;
 let offered = '';                                   // the version whose offer is waiting or up
 /** No run, and no card or question open. */
 const idle = () => !brain.busy && !replaying && !pill && !questions.waiting && settings.get().onboarded
-  && !(pairing && !settings.get().phonePaired);
+  && !(pairing && !settings.get().phonePaired) && !remote;
 
 /** Installs a version, then starts it when Blob is free, and this one quits. A failure says so and changes nothing. */
 async function update(version: string): Promise<void> {
@@ -559,6 +594,7 @@ async function selfAction(body: any): Promise<{ ok: boolean; text: string }> {
   if (body.action === 'save_shortcut') return saveLast();
   if (body.action === 'update') return selfUpdate();
   if (body.action === 'uninstall') return uninstall();   // the user said Yes on the card
+  if (body.action === 'share') return shareComputer();
   if (body.action === 'setup') {                    // "use Codex" when it is not set up: the user said Yes on the card
     const b = BRAINS.find(x => x === body.brain);
     if (!b) return { ok: false, text: 'Blob does not know that' };
@@ -691,6 +727,7 @@ async function post(path: string, body: any): Promise<void> {
     case '/answer': questions.answer(str(body.id), body.yes === true); focus.restore(); return;
     case '/reminder/done': send({ type: 'reminder-done', id: str(body.id) }); focus.restore(); return;
     case '/pair/close': closeQr(); focus.restore(); return;
+    case '/remote/stop': remote?.stop(); focus.restore(); return;
     case '/shortcut/run': {
       const s = shortcuts.find(x => x.id === body.id);
       focus.restore();
@@ -1047,6 +1084,7 @@ let exiting = false;
 function quit(): void {
   if (exiting) return;
   exiting = true;
+  remote?.stop();                                   // the link dies with this Blob: it is never saved
   brain.stop();
   watcher?.stop();
   stopOwnUi();
