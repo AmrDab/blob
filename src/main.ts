@@ -505,9 +505,11 @@ function openDoor(): void {
   void d.start().then(() => syncAll(family() ?? f, keepFamily)).catch(e => console.log(`Blob: the door did not open (${(e as Error).message})`));
 }
 
-/** No other computer is left (the last one was removed): the door closes and the AIs lose the tools. */
+/** A computer was removed (here or by another of yours): a session from it stops; with none left, the door closes. */
 function alone(): void {
-  if (family()?.list.length) return;
+  const list = family()?.list ?? [];
+  if (remote && !list.some(c => c.id === remoteFrom)) remote.stop();
+  if (list.length) return;
   door?.end(); door = null;
   void removePortal().catch(() => {});
 }
@@ -605,7 +607,6 @@ async function removeOne(name: string): Promise<{ ok: boolean; text: string }> {
   if (!f?.list.length) return { ok: false, text: 'No other computers are linked to this one. Tell the user so' };
   const c = find(f, name);
   if (!c) return { ok: false, text: `No computer is called "${name}". These are: ${f.list.map(x => x.name).join(', ')}. Ask the user which one` };
-  if (remote && remoteFrom === c.id) remote.stop();
   if (door) await door.remove(c.id);
   else { removeComputer(f, c.id); keepFamily(f); }
   const left = family()?.list ?? [];

@@ -255,6 +255,21 @@ describe('removing a computer', () => {
     for (const x of [...doors, lap]) x.stop();
   }, 30_000);
 
+  it('a list swap removes no one, and a new secret that names its sender or this computer as removed is refused', async () => {
+    const r = relay(), [a, b, c] = await linked('Office PC', 'MacBook', 'Laptop'), old = b.g;
+    const door = doorOf_(r, b);
+    await door.start();
+    expect(await knockOn(a, meOf(b), { t: 'sync', me: meOf(a), list: [], revoked: [c.me.id] }, { open: r.open })).toMatchObject({ t: 'synced' });
+    expect(b.list.map(x => x.name).sort()).toEqual(['Laptop', 'Office PC']);
+    const rekey = async (out: string[]) => knockOn(a, meOf(b), { t: 'rekey', epoch: 1, key: await sealFor(meOf(b), 'n'.repeat(43), 1), revoked: out, pending: [] }, { open: r.open, timeoutMs: 1500 });
+    expect(await rekey([b.me.id])).toBeNull();
+    expect(await rekey([a.me.id])).toBeNull();
+    expect([b.g, b.epoch, b.list.length]).toEqual([old, 0, 2]);
+    expect(await rekey([c.me.id])).toMatchObject({ t: 'rekeyed' });
+    expect([b.g, b.epoch, b.list.map(x => x.name)]).toEqual(['n'.repeat(43), 1, ['Office PC']]);
+    door.stop();
+  });
+
   it('"unlink this computer": one of the others that is on removes it', async () => {
     const r = relay(), [a, b] = await linked('Office PC', 'MacBook');
     const door = doorOf_(r, a);

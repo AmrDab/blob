@@ -74,15 +74,18 @@ export async function knockOn(f: Family, c: Computer, msg: object, o: Knock & { 
   return (await signer(f, r))?.id === c.id ? r : null;
 }
 
-/** What a computer's sync or answer tells: itself, the computers it knows, the ones removed. True when any of it is new. */
-function learn(f: Family, m: any, from: string): boolean {
+/**
+ * What a computer's message tells: itself, the computers it knows and, only with a new family secret (`rekey`), the ones
+ * removed. A list swap never removes anyone. True when any of it is new.
+ */
+function learn(f: Family, m: any, from: string, removals = false): boolean {
   let changed = false;
-  for (const id of Array.isArray(m.revoked) ? m.revoked : []) changed = revoke(f, id) || changed;
+  if (removals) for (const id of Array.isArray(m.revoked) ? m.revoked : []) changed = revoke(f, id) || changed;
   const said = [m.me?.id === from ? m.me : null, ...(Array.isArray(m.list) ? m.list : [])].filter(Boolean);
   return merge(f, said, from) || changed;
 }
 
-const syncMsg = (f: Family) => ({ t: 'sync', me: meOf(f), list: f.list, revoked: f.revoked ?? [] });
+const syncMsg = (f: Family) => ({ t: 'sync', me: meOf(f), list: f.list });
 
 /** Swaps lists with each of your computers that is on: they learn of a new computer, this one of theirs. The ones that answered. */
 export async function syncAll(f: Family, save: (f: Family) => void, o: Knock = {}): Promise<Computer[]> {
@@ -164,21 +167,25 @@ export class Door {
       this.d.log?.(`${who.name} left your computers`);
       setTimeout(() => void this.remove(who.id), 1500);   // the answer leaves first
     } else if (m.t === 'rekey' && Number.isInteger(m.epoch)) {
+      const out = Array.isArray(m.revoked) ? m.revoked : [];
+      if (out.includes(who.id) || out.includes(f.me.id)) return;   // a removal names neither its sender nor this computer
       const g = await openSealed(f, m.key, m.epoch), was = f.epoch ?? 0;
-      // a newer secret; at the same number (two removals at once) the smaller one, so all end on the same
+      // a newer secret (several newer, for a computer that was off); at the same number (two removals at once) the
+      // smaller one, so all end on the same
       const take = !!g && (m.epoch > was || (m.epoch === was && g < f.g));
       if (take) {
         const old = f.g;
         f.g = g!;
         f.epoch = m.epoch;
-        learn(f, m, who.id);
+        learn(f, m, who.id, true);
         f.pending ??= {};
         for (const id of Array.isArray(m.pending) ? m.pending : []) if (f.list.some(c => c.id === id)) f.pending[id] ??= old;
         this.d.save(f);
         this.d.log?.(`a new family secret from ${who.name}`);
+        this.d.changed?.();                         // a session from a removed computer stops now
       }
       if (g) await reply({ t: 'rekeyed' });
-      if (take) setTimeout(() => void this.restart().then(() => this.d.changed?.()), 1500);   // the answer leaves first
+      if (take) setTimeout(() => void this.restart(), 1500);   // the answer leaves first
     }
   }
 
