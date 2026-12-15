@@ -73,7 +73,7 @@ export async function syncAll(f: Family, save: (f: Family) => void, o: { timeout
     const r = await knockOn(f, c, { t: 'sync', from: meOf(f), list: f.list }, o);
     if (r?.t !== 'synced' || !isComputer(r.from)) return;
     on.push(f.list.find(x => x.id === r.from.id) ?? r.from);
-    if (merge(f, [r.from, ...(Array.isArray(r.list) ? r.list : [])])) save(f);
+    if (merge(f, [r.from, ...(Array.isArray(r.list) ? r.list : [])], r.from.id)) save(f);
   }));
   return on;
 }
@@ -111,11 +111,12 @@ export class Door {
   private got(p: Pairing, m: DoorMsg): void {
     const f = this.d.family();
     if (m.t === 'sync' && isComputer(m.from)) {
-      if (merge(f, [m.from, ...(Array.isArray(m.list) ? m.list : [])])) this.d.save(f);
+      if (merge(f, [m.from, ...(Array.isArray(m.list) ? m.list : [])], m.from.id)) this.d.save(f);
       p.post({ t: 'synced', from: meOf(f), list: f.list });
     } else if (m.t === 'open' && isComputer(m.from) && m.from.id !== f.me.id) {
-      if (merge(f, [m.from])) this.d.save(f);
-      const r = this.d.open(f.list.find(c => c.id === m.from.id) ?? m.from);
+      // the name the person here sees is the one saved here, never one the message brings
+      const known = f.list.find(c => c.id === m.from.id);
+      const r = this.d.open(known ?? { id: m.from.id, name: `${m.from.name.slice(0, 64)} (a computer not seen here before)` });
       p.post(r ? { t: 'room', room: r.room, secret: r.secret } : { t: 'busy' });
     }
   }
@@ -172,7 +173,7 @@ export async function enterCode(f: Family, code: string, save: (f: Family) => vo
   const at = await codeRoom(code, o.rounds);
   const r = await knock(f.site, at.room, at.secret, randomB64url(16), { t: 'join', g: f.g, list: [meOf(f), ...f.list] }, { timeoutMs: o.timeoutMs ?? 15_000, open: o.open });
   if (r?.t !== 'joined' || !isComputer(r.from) || r.from.id === f.me.id) return null;
-  merge(f, [r.from]);
+  merge(f, [r.from], r.from.id);
   save(f);
   return f.list.find(c => c.id === r.from.id)!;
 }

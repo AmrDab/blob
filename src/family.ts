@@ -49,14 +49,18 @@ export const meOf = (f: Family): Computer => ({ id: f.me.id, name: f.me.name, do
 export const newFamily = (site: string, name: string = computerName()): Family =>
   ({ site, g: randomB64url(32), me: { id: randomB64url(16), name, pc: randomB64url(16) }, list: [] });
 
-/** The list with `more` added: a known computer takes its newer name; this computer is never in its own list. */
-export function merge(f: Family, more: Computer[]): boolean {
+/**
+ * The list with `more` added; this computer is never in its own list. A computer's name and door number change only
+ * when it says so itself (`from` is its id): another computer's list can add a computer, never rename one.
+ */
+export function merge(f: Family, more: Computer[], from?: string): boolean {
   let changed = false;
   for (const c of more) {
     if (!c || !ID.test(c.id) || typeof c.name !== 'string' || c.id === f.me.id) continue;
     const name = c.name.slice(0, 64), had = f.list.find(x => x.id === c.id);
     const door = Number.isInteger(c.door) && c.door! >= 0 ? c.door! : 0;
     if (!had) { f.list.push({ id: c.id, name, door }); changed = true; continue; }
+    if (c.id !== from) continue;
     if (had.name !== name) { had.name = name; changed = true; }
     if (door > (had.door ?? 0)) { had.door = door; changed = true; }
   }

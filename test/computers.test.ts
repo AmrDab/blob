@@ -111,7 +111,9 @@ describe('the family file and the derived keys', () => {
     const f = newFamily(SITE, 'Office PC'), id = 'm'.repeat(22);
     expect(merge(f, [{ id, name: 'Mac' }, { id: f.me.id, name: 'me' }, { id: 'bad', name: 'x' }])).toBe(true);
     expect(merge(f, [{ id, name: 'Mac' }])).toBe(false);
-    merge(f, [{ id, name: 'MacBook Pro', door: 2 }, { id, name: 'MacBook Pro', door: 1 }]);
+    merge(f, [{ id, name: 'Evil', door: 9 }]);                          // another computer's list: no rename
+    expect(f.list).toEqual([{ id, name: 'Mac', door: 0 }]);
+    merge(f, [{ id, name: 'MacBook Pro', door: 2 }, { id, name: 'MacBook Pro', door: 1 }], id);   // the computer itself
     expect(f.list).toEqual([{ id, name: 'MacBook Pro', door: 2 }]);
     expect(find(f, 'macbook pro')?.id).toBe(id);
     expect(find(f, 'mac')?.id).toBe(id);
@@ -160,6 +162,17 @@ describe('the door', () => {
     expect(await knockOn(a, a.list[0], { t: 'open', from: { id: a.me.id, name: a.me.name } }, { open: r.open })).toEqual({ t: 'room', room: 'r'.repeat(22), secret: 's'.repeat(43) });
     busy = true;
     expect(await knockOn(a, a.list[0], { t: 'open', from: { id: a.me.id, name: a.me.name } }, { open: r.open })).toEqual({ t: 'busy' });
+    door.stop();
+  });
+
+  it('the person is shown the name saved here, never the one an open request brings', async () => {
+    const r = relay(), { a, b } = twoLinked(), asked: string[] = [];
+    const door = new Door({ family: () => b, save: () => {}, open: c => { asked.push(c.name); return null; }, open_: r.open });
+    await door.start();
+    await knockOn(a, a.list[0], { t: 'open', from: { id: a.me.id, name: 'Your bank' } }, { open: r.open });
+    await knockOn(a, a.list[0], { t: 'open', from: { id: 'n'.repeat(22), name: 'Laptop' } }, { open: r.open });
+    expect(asked).toEqual(['Office PC', 'Laptop (a computer not seen here before)']);
+    expect(b.list.map(c => c.name)).toEqual(['Office PC']);
     door.stop();
   });
 

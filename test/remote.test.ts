@@ -282,7 +282,7 @@ describe('end to end: the session and Blob through a fake relay', () => {
     };
     return { open };
   }
-  const until = async (f: () => boolean) => { for (let i = 0; i < 400 && !f(); i++) await new Promise(r => setTimeout(r, 5)); };
+  const until = async (f: () => boolean) => { for (let i = 0; i < 2000 && !f(); i++) await new Promise(r => setTimeout(r, 5)); };   // up to 10 s: slow under a full parallel run
 
   it('the session waits for the Yes, then a call with a long answer runs over there and comes back whole', async () => {
     const r = relay(), info = createRoom('https://relay.test');

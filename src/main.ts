@@ -577,7 +577,7 @@ async function unlinkComputer(): Promise<{ ok: boolean; text: string }> {
   door?.end(); door = null;
   forgetFamily(FAMILY);
   await removePortal().catch(() => {});
-  return { ok: true, text: 'This computer is unlinked: no AI on the user\'s other computers can reach it any more, and it can reach none of them. Tell the user so, briefly' };
+  return { ok: true, text: 'This computer is unlinked: its door is closed, so no AI on the user\'s other computers can reach it, and it forgot the key to theirs. Tell the user so, briefly. If they unlink because a computer was lost or stolen, say plainly that Blob cannot yet lock that computer out of the others' };
 }
 
 // ── updates (update.ts) ──────────────────────────────────────────────────────
