@@ -55,10 +55,10 @@ await build({
   logLevel: 'warning',
 });
 cpSync('src/desk-bridge.ps1', 'dist/desk-bridge.ps1');
-// Remote access, the AI session's side (remote.ts): an MCP server whose tools run on another computer's Blob.
+// Blob as a portal (computers-mcp.ts): the server Blob adds to Claude Code and Codex to reach your other computers.
 await build({
-  stdin: { contents: "import { serve } from './src/remote.ts'; void serve();", resolveDir: import.meta.dirname, loader: 'ts' },
-  outfile: 'dist/remote.mjs',
+  stdin: { contents: "import { serve } from './src/computers-mcp.ts'; void serve();", resolveDir: import.meta.dirname, loader: 'ts' },
+  outfile: 'dist/computers.mjs',
   bundle: true,
   ...SERVER,
   format: 'esm',

@@ -11,7 +11,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, extname, join, normalize, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { Application } from '@webviewjs/webview';
-import { Brain, callLabel, mcpConfig, mcpServers, type BrainEvent, type Call, type ServerCommand } from './brain.ts';
+import { Brain, callLabel, claudeCommand, codexCommand, mcpConfig, mcpServers, type BrainEvent, type Call, type ServerCommand } from './brain.ts';
 import { MAX_DETAIL, Questions } from './ask.ts';
 import { clickThrough, follower, type ClickThrough } from './clickthrough.ts';
 import { computerBrief, computerFile, computerNow, refreshProfile } from './computer.ts';
@@ -27,7 +27,8 @@ import { os } from './os/index.ts';
 import type { Overlay } from './overlay.ts';
 import { keepOwnUiFile } from './own-ui.ts';
 import { RemoteHost } from './remote-host.ts';
-import { remoteLink } from './remote-proto.ts';
+import { Door, enterCode, showCode, syncAll } from './door.ts';
+import { familyFile, forgetFamily, loadFamily, newFamily, readCode, saveFamily, type Computer, type Family } from './family.ts';
 import { clawdScreen, runOwn } from './remote-tools.ts';
 import { Pairing, createRoom, loadRoom, pairFile, qrSvg, qrUrl, saveRoom, type Reply, type RoomInfo } from './pair.ts';
 import { persona } from './persona.ts';
@@ -39,7 +40,7 @@ import { loadSchedule, saveSchedule, scheduleFile, stamp, tick, type Entry } fro
 import { ASK, BRAINS, BRAIN_NAME, FIRST_RUN, SettingsStore, WHAT, blobHome, offerPair, parseValue, type BrainName, type Model } from './settings.ts';
 import { MAX_PINNED, MAX_SHORTCUTS } from './shared.ts';
 import { loadShortcuts, nameFrom, saveOffer, saveQuestion, saveShortcuts, type Shortcut } from './shortcuts.ts';
-import { aiCheck, askAI, fix, fixNote, macNeeds, pickBrain, probe, runChecks, signedOut, unreachable, type Check } from './setup.ts';
+import { aiCheck, askAI, fix, fixNote, macNeeds, pickBrain, probe, runChecks, shell as runCli, signedOut, unreachable, type Check } from './setup.ts';
 import { firstName, greeting, wakeMatcher } from './wake.ts';
 import { gitInstall, gitOffer, gitQuestion, install, installed, latest, newer, question as updateQuestion, restartAs, skip, skipped, switchTo, systemGit, systemUpdate, toOffer } from './update.ts';
 import { Watcher, activityFile, clawdcursorReader } from './watch.ts';
@@ -457,36 +458,126 @@ function closeQr(say?: string): void {
   if (say) caption(say);
 }
 
-// ── remote access (remote-host.ts) ───────────────────────────────────────────
-// "Let an AI use this computer": a room of its own on the relay, its link on a card for the person to give the AI
-// session, one Yes when the session connects, then a banner with Stop while it works. Not saved: a restart ends it.
+// ── your computers (family.ts, door.ts, remote-host.ts) ──────────────────────
+// Linked with a code once, your computers each keep a door open on the relay. An AI on one of them (the
+// "blob-computers" tools Blob adds to Claude Code and Codex: computers-mcp.ts) knocks on another's door; that Blob
+// opens a session room, asks its person Yes, and shows a banner with Stop while the AI works there.
+const FAMILY = familyFile(HOME);
 let remote: RemoteHost | null = null;
-const remoteCard = (r: { link?: string; on: boolean } | null) => send({ type: 'remote', remote: r });
+let door: Door | null = null;
+let linking: { cancel(): void } | null = null;
+const remoteCard = (r: { name: string } | null) => send({ type: 'remote', remote: r });
+const linkCard = (l: { code?: string; enter?: boolean; error?: string } | null) => send({ type: 'link', link: l });
+const family = () => loadFamily(FAMILY);
+const keepFamily = (f: Family) => { try { saveFamily(f, FAMILY); } catch (e) { console.log(`Blob: your computers were not saved (${(e as Error).message})`); } };
 
-function shareComputer(): { ok: boolean; text: string } {
-  if (!RELAY) return { ok: false, text: "Remote access isn't set up on this computer (no relay). Tell the user so, plainly" };
-  if (remote) return { ok: false, text: 'A link (or a session) is on the bubble already: the user can press Stop there to end it' };
+/** Another of your computers asks for a session here: a fresh room, and the person here is asked Yes when the AI comes. */
+function openSession(from: Computer): { room: string; secret: string } | null {
+  if (!RELAY || remote) return null;
   const info = createRoom(RELAY);
   const p = new Pairing(info);
-  const link = remoteLink(info.site, info.room, info.secret);
   const r = remote = new RemoteHost({
     link: p,
-    approve: () => questions.ask('An AI wants to use this computer: run commands, change files and use the screen, as you, until you press Stop. Allow?', 5 * 60_000),
+    approve: () => questions.ask(`An AI on ${from.name} wants to use this computer: run commands, change files and use the screen, as you, until you press Stop. Allow?`, 5 * 60_000),
     run: (tool, args) => runOwn(tool, args),
     screen: clawdScreen,
-    log: (tool, line, ok) => row({ kind: 'call', tool: 'remote', action: tool, outcome: ok ? 'ok' : 'error', line }),
-    using: on => { remoteCard(on ? { on: true } : { link, on: false }); if (on) caption('An AI is using this computer.'); },
+    log: (tool, line, ok) => row({ kind: 'call', tool: from.name, action: tool, outcome: ok ? 'ok' : 'error', line }),
+    using: on => { remoteCard(on ? { name: from.name } : null); if (on) caption(`An AI on ${from.name} is using this computer.`); },
     ended: why => {
       if (remote === r) remote = null;
       remoteCard(null);
-      caption({ stopped: 'Stopped: the AI can no longer use this computer.', refused: 'Not allowed. The link no longer works.',
-        idle: 'The AI session ended after an hour with nothing to do.', bye: 'The AI session is over.',
-        expired: 'The link expired unused.', unpaired: 'The AI session ended.' }[why]);
+      if (why === 'stopped') caption(`Stopped: the AI on ${from.name} can no longer use this computer.`);
+      else if (why === 'idle') caption('The AI session ended after an hour with nothing to do.');
+      else if (why === 'bye') caption(`The AI on ${from.name} is done.`);
     },
   });
   void p.connect().catch(() => { r.stop(); });
-  remoteCard({ link, on: false });
-  return { ok: true, text: 'The link is on the bubble now, with a Copy button. The user gives it to the AI session; when that session connects, Blob asks them Yes or No first. Unused, the link ends in 10 minutes. Do not repeat or guess the link' };
+  return { room: info.room, secret: info.secret };
+}
+
+/** This computer's door, while Blob runs and it is linked to another of your computers. */
+function openDoor(): void {
+  const f = family();
+  if (!f?.list.length || door) return;
+  const d = door = new Door({ family: () => family() ?? f, save: keepFamily, open: openSession, log: s => console.log(`Blob: ${s}`) });
+  void d.start().then(() => syncAll(family() ?? f, keepFamily)).catch(e => console.log(`Blob: the door did not open (${(e as Error).message})`));
+}
+
+// "blob-computers" in Claude Code and Codex on this computer, so any session there can use your other computers.
+// Only for the user's own Blob (not a test one), once it is linked; written again when the command changes.
+const PORTAL = 'blob-computers';
+const portalFile = join(HOME, 'portal.json');
+async function addPortal(): Promise<void> {
+  if (!OWN || !family()?.list.length) return;
+  const cmd = [updates.node, join(DIST, 'computers.mjs')];
+  try { if (readFileSync(portalFile, 'utf8') === JSON.stringify(cmd)) return; } catch { /* not yet */ }
+  const claude = claudeCommand(), codex = codexCommand();
+  await runCli(claude, ['mcp', 'remove', '-s', 'user', PORTAL]);
+  const a = await runCli(claude, ['mcp', 'add', '-s', 'user', PORTAL, '--', ...cmd]);
+  await runCli(codex.command, [...codex.args, 'mcp', 'remove', PORTAL]);
+  const b = await runCli(codex.command, [...codex.args, 'mcp', 'add', PORTAL, '--', ...cmd]);
+  if (a.ok || b.ok) writeFileSync(portalFile, JSON.stringify(cmd));
+  console.log(`Blob: your computers are in ${[a.ok && 'Claude Code', b.ok && 'Codex'].filter(Boolean).join(' and ') || 'neither Claude Code nor Codex'}`);
+}
+async function removePortal(): Promise<void> {
+  if (!existsSync(portalFile)) return;
+  const codex = codexCommand();
+  await Promise.all([runCli(claudeCommand(), ['mcp', 'remove', '-s', 'user', PORTAL]), runCli(codex.command, [...codex.args, 'mcp', 'remove', PORTAL])]);
+  rmSync(portalFile, { force: true });
+}
+
+/** A new link: this computer joined your others, or another one joined this. The door opens, the AIs get the tools. */
+function linked(name: string): void {
+  linkCard(null);
+  caption(`Linked with ${name}. An AI on either one can now use the other, after a Yes there.`);
+  openDoor();
+  void syncAll(family()!, keepFamily).catch(() => {});
+  void addPortal().catch(() => {});
+}
+
+/** "Link this computer": the code to type into Blob on one of the user's other computers. */
+async function showLinkCode(): Promise<{ ok: boolean; text: string }> {
+  if (!RELAY) return { ok: false, text: "Linking computers isn't set up on this computer (no relay). Tell the user so, plainly" };
+  linking?.cancel();
+  const f = family();
+  const me = f?.me ?? newFamily(RELAY).me;
+  const l = linking = await showCode(RELAY, me, keepFamily);
+  linkCard({ code: l.code });
+  void l.done.then(joined => {
+    if (linking === l) linking = null;
+    if (!joined) { linkCard(null); return; }
+    door?.stop(); door = null;                      // a new family: a new door
+    linked(joined.list.map(c => c.name).join(', '));
+  });
+  return { ok: true, text: 'A code is on the bubble for 5 minutes. The user types it into Blob on one of their other computers (saying "add a computer" there). Do not repeat or guess the code' };
+}
+
+/** "Add a computer": a card to type the code that the other computer shows. */
+function askLinkCode(): { ok: boolean; text: string } {
+  if (!RELAY) return { ok: false, text: "Linking computers isn't set up on this computer (no relay). Tell the user so, plainly" };
+  linkCard({ enter: true });
+  return { ok: true, text: 'A card on the bubble asks for the code the other computer shows. The user types it there, not in chat' };
+}
+
+async function enterLinkCode(typed: string): Promise<void> {
+  if (!RELAY) return;
+  if (!readCode(typed)) { linkCard({ enter: true, error: 'That is not a code: 10 letters and numbers, like K7Q4M-2XD9P.' }); return; }
+  const f = family() ?? newFamily(RELAY);
+  if (!existsSync(FAMILY)) keepFamily(f);
+  caption('Linking…');
+  const c = await enterCode(f, typed, keepFamily).catch(() => null);
+  if (!c) { linkCard({ enter: true, error: 'That code did not work. Check it, or ask the other computer for a new one.' }); return; }
+  linked(c.name);
+}
+
+/** "Unlink this computer": it leaves your other computers; they forget it at their next look. */
+async function unlinkComputer(): Promise<{ ok: boolean; text: string }> {
+  if (!family()) return { ok: true, text: 'This computer is not linked to any other. Tell the user so' };
+  remote?.stop();
+  door?.end(); door = null;
+  forgetFamily(FAMILY);
+  await removePortal().catch(() => {});
+  return { ok: true, text: 'This computer is unlinked: no AI on the user\'s other computers can reach it any more, and it can reach none of them. Tell the user so, briefly' };
 }
 
 // ── updates (update.ts) ──────────────────────────────────────────────────────
@@ -499,7 +590,7 @@ let updating = false;
 let offered = '';                                   // the version whose offer is waiting or up
 /** No run, and no card or question open. */
 const idle = () => !brain.busy && !replaying && !pill && !questions.waiting && settings.get().onboarded
-  && !(pairing && !settings.get().phonePaired) && !remote;
+  && !(pairing && !settings.get().phonePaired) && !remote && !linking;
 
 /** Installs a version, then starts it when Blob is free, and this one quits. A failure says so and changes nothing. */
 async function update(version: string): Promise<void> {
@@ -584,9 +675,11 @@ async function sendReport(what: string): Promise<{ ok: boolean; text: string }> 
  * "Uninstall Blob": the same removal as Settings > Apps (launcher.ts), from a copy outside ~/.blob, run on its own once
  * Blob has closed. With BLOB_HOME only that folder goes: the real Blob's entries are not this one's.
  */
-function uninstall(): { ok: boolean; text: string } {
+async function uninstall(): Promise<{ ok: boolean; text: string }> {
   const u = os.launcher?.uninstall;
   if (!u) return { ok: false, text: 'Uninstalling is not built for this system yet. Tell the user so, briefly' };
+  door?.end(); door = null;                         // this computer leaves your others, and the AIs lose the tools
+  await removePortal().catch(() => {});
   const f = u.footprint(homedir(), HOME, OWN);
   try {
     // a folder of its own with a random name (0700): no other user can put a script there first
@@ -607,7 +700,8 @@ async function selfAction(body: any): Promise<{ ok: boolean; text: string }> {
   if (body.action === 'save_shortcut') return saveLast();
   if (body.action === 'update') return selfUpdate();
   if (body.action === 'uninstall') return uninstall();   // the user said Yes on the card
-  if (body.action === 'share') return shareComputer();
+  if (body.action === 'link') return body.side === 'enter' ? askLinkCode() : showLinkCode();
+  if (body.action === 'unlink') return unlinkComputer();
   if (body.action === 'setup') {                    // "use Codex" when it is not set up: the user said Yes on the card
     const b = BRAINS.find(x => x === body.brain);
     if (!b) return { ok: false, text: 'Blob does not know that' };
@@ -741,6 +835,8 @@ async function post(path: string, body: any): Promise<void> {
     case '/reminder/done': send({ type: 'reminder-done', id: str(body.id) }); focus.restore(); return;
     case '/pair/close': closeQr(); focus.restore(); return;
     case '/remote/stop': remote?.stop(); focus.restore(); return;
+    case '/link/code': void enterLinkCode(str(body.code)); return;
+    case '/link/close': linking?.cancel(); linking = null; linkCard(null); focus.restore(); return;
     case '/shortcut/run': {
       const s = shortcuts.find(x => x.id === body.id);
       focus.restore();
@@ -947,6 +1043,9 @@ if (UPDATED) {
 }
 void checkUpdate();
 setInterval(checkUpdate, UPDATE_MS).unref();
+// Your other computers: this one's door opens, and the AIs here get the tools to reach them.
+openDoor();
+void addPortal().catch(() => {});
 
 // Reminders and scheduled tasks: a look now (for what came due while Blob was closed), then every 20 s.
 checkSchedule();
@@ -1097,7 +1196,9 @@ let exiting = false;
 function quit(): void {
   if (exiting) return;
   exiting = true;
-  remote?.stop();                                   // the link dies with this Blob: it is never saved
+  remote?.stop();                                   // a session ends with this Blob
+  door?.stop();
+  linking?.cancel();
   brain.stop();
   watcher?.stop();
   stopOwnUi();

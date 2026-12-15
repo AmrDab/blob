@@ -19,7 +19,7 @@ import { brains } from './setup.ts';
 import { activityFile, forgetActivity, topActivity } from './watch.ts';
 
 /** What only the host can do. The host answers with a line for the model. */
-export type HostAction = 'save_shortcut' | 'pair' | 'unpair' | 'update' | 'setup' | 'report' | 'uninstall' | 'share';
+export type HostAction = 'save_shortcut' | 'pair' | 'unpair' | 'update' | 'setup' | 'report' | 'uninstall' | 'link' | 'unlink';
 export type Host = (action: HostAction, body?: Record<string, unknown>) => Promise<{ ok: boolean; text: string }>;
 
 export interface SelfDeps {
@@ -163,8 +163,11 @@ export function selfTools(d: SelfDeps) {
     /** The host looks for a newer Blob and asks the user before it installs one (update.ts). */
     update(): Promise<ToolResult> { return viaHost('update'); },
 
-    /** A link for another AI session to work on this computer (remote-host.ts). It asks the user when that session connects. */
-    share_computer(): Promise<ToolResult> { return viaHost('share'); },
+    /** Links this computer with another of the user's (door.ts): 'show' a code here, or 'enter' the code another shows. */
+    link_computer(side: 'show' | 'enter'): Promise<ToolResult> { return viaHost('link', { side }); },
+
+    /** This computer leaves the user's other computers. */
+    unlink_computer(): Promise<ToolResult> { return viaHost('unlink'); },
 
     /** Everything of Blob's goes, so a new install starts at the first run again (launcher.ts: footprint). */
     async uninstall(): Promise<ToolResult> {
@@ -326,12 +329,17 @@ export async function serve(): Promise<void> {
   server.registerTool('update', {
     description: 'Look for a newer Blob and update to it ("check for updates", "update yourself"). The user is asked first.', inputSchema: {},
   }, async () => reply(await tools.update()));
-  server.registerTool('share_computer', {
-    description: 'Show a link on the bubble that lets another AI session (Claude Code or any agent, on another computer) ' +
-      'work on this computer: run commands, read and change files, use the screen ("let an AI use this computer", ' +
-      '"give Claude access to my Mac"). When that session connects, Blob asks the user Yes or No first; the user can stop it any time.',
+  server.registerTool('link_computer', {
+    description: "Link this computer with another of the user's computers that has Blob, so an AI on either can work on " +
+      'the other (after a Yes there). side "show": this is the computer being added ("link this computer"): a code ' +
+      'shows on the bubble. side "enter": the user is adding another computer here ("add a computer"): a card asks for ' +
+      'the code that computer shows. Linking is once per computer.',
+    inputSchema: { side: z.enum(['show', 'enter']) },
+  }, async ({ side }) => reply(await tools.link_computer(side)));
+  server.registerTool('unlink_computer', {
+    description: "This computer leaves the user's other computers: no AI on them can reach it, nor it them (\"unlink this computer\").",
     inputSchema: {},
-  }, async () => reply(await tools.share_computer()));
+  }, async () => reply(await tools.unlink_computer()));
   server.registerTool('uninstall', {
     description: 'Uninstall Blob from this computer ("uninstall Blob", "remove yourself"): everything of Blob\'s goes and Blob ' +
       'closes, so a new install starts at the first run. The user is asked first.',

@@ -67,8 +67,9 @@ function App() {
   const [rows, setRows] = useState<LogRow[]>([]);
   const [shortcuts, setShortcuts] = useState<ShortcutInfo[]>([]);
   const [qr, setQr] = useState<string | null>(null);         // the phone pairing code, as an SVG
-  const [remote, setRemote] = useState<{ link?: string; on: boolean } | null>(null);   // remote access: the link to give, or a session at work
-  const [copied, setCopied] = useState(false);
+  const [remote, setRemote] = useState<{ name: string } | null>(null);   // an AI on another of the user's computers is working here
+  const [link, setLink] = useState<{ code?: string; enter?: boolean; error?: string } | null>(null);   // linking a computer
+  const [code, setCode] = useState('');
   const [asks, setAsks] = useState<{ id: string; question: string; detail?: string }[]>([]);
   const [reminders, setReminders] = useState<{ id: string; text: string; at: string }[]>([]);   // each stays until dismissed
   const [checks, setChecks] = useState<Check[]>([]);
@@ -124,7 +125,8 @@ function App() {
         setFirst({ onboarded: e.onboarded, cards: [...(e.onboarded ? [] : e.firstRun), ...(e.offerPair ? [PAIR_CARD] : [])] });
       }
       if (e.type === 'qr') setQr(e.svg);
-      if (e.type === 'remote') { setRemote(e.remote); setCopied(false); }
+      if (e.type === 'remote') setRemote(e.remote);
+      if (e.type === 'link') { setLink(e.link); if (!e.link?.enter) setCode(''); }
       if (e.type === 'wake') {                      // "hey Blob" typed in another app: the Type box, open and empty, with the keyboard
         typed.current = ''; setText(''); setTypeHint(e.text); setTypeOpen(true);
         setTimeout(() => typeInput.current?.focus(), 50);
@@ -149,8 +151,8 @@ function App() {
   const asking = ready ? first.cards[step] : undefined;
   useEffect(() => { if (ready && step >= first.cards.length) void post('/firstrun', { done: true }); }, [ready, step, first.cards.length]);
   // What can be tapped on the cards: when it changes, taps wait a moment (settle.ts).
-  const settled = useSettled(`${need?.id}|${asks[0]?.id}|${asking?.key}|${!!qr}|${remote?.on}`);
-  const big = typeOpen || logOpen || !!qr || !!remote || asks.length > 0 || reminders.length > 0 || !!need || !!asking || !!micProblem;
+  const settled = useSettled(`${need?.id}|${asks[0]?.id}|${asking?.key}|${!!qr}|${!!remote}|${!!link}`);
+  const big = typeOpen || logOpen || !!qr || !!remote || !!link || asks.length > 0 || reminders.length > 0 || !!need || !!asking || !!micProblem;
   const arcs = browsing ? (shortcuts.length > MAX_PINNED ? 2 : 1) : shortcuts.some(s => s.pinned) ? 1 : 0;
   const box = BOX[arcs];
   // The window is as tall as the cards need (at least room for a three-line caption) plus the bubble's box.
@@ -535,16 +537,30 @@ function App() {
         {remote && (
           <Slot observe>
             <div className="card ask" data-card="remote">
-              <Title text={remote.on ? 'An AI is using this computer' : 'Let an AI use this computer'} wait={wait} />
-              {remote.on
-                ? <div>Every step it takes is in the Log. Stop ends it, and the link no longer works.</div>
+              <Title text={`An AI on ${remote.name} is using this computer`} wait={wait} />
+              <div>Every step it takes is in the Log. Stop ends it at once.</div>
+              <div className="row"><button className="btn strong" onClick={() => void post('/remote/stop')}>Stop</button></div>
+            </div>
+          </Slot>
+        )}
+        {link && (
+          <Slot observe>
+            <div className="card ask" data-card="link">
+              <Title text={link.code ? 'Link this computer' : 'Add a computer'} wait={wait} />
+              {link.code
+                ? <>
+                    <div>On your other computer, tell Blob "add a computer" and type this code. It works for 5 minutes.</div>
+                    <div className="said" style={{ fontSize: '1.6em', letterSpacing: '0.12em', textAlign: 'center' }}>{link.code}</div>
+                  </>
                 : <>
-                    <div>Give this link to the AI session. Blob asks you before it can do anything. Unused, it ends in 10 minutes.</div>
-                    {remote.link && <Command text={remote.link} />}
+                    <div>On the other computer, tell Blob "link this computer". Type the code it shows:</div>
+                    <input autoFocus value={code} placeholder="K7Q4M-2XD9P" aria-label="Link code" onChange={e => setCode(e.target.value)}
+                      onKeyDown={e => { if (e.key === 'Enter' && code.trim()) void post('/link/code', { code }); }} />
+                    {link.error && <div className="check">{link.error}</div>}
                   </>}
               <div className="row">
-                <button className="btn" onClick={() => void post('/remote/stop')}>{remote.on ? 'Stop' : 'Cancel'}</button>
-                {!remote.on && remote.link && <button className="btn strong" onClick={() => void copyText(remote.link!).then(setCopied)}>{copied ? 'Copied' : 'Copy'}</button>}
+                <button className="btn" onClick={() => void post('/link/close')}>Cancel</button>
+                {link.enter && <button className="btn strong" disabled={!code.trim()} onClick={() => void post('/link/code', { code })}>Link</button>}
               </div>
             </div>
           </Slot>

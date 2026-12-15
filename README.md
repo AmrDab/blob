@@ -145,28 +145,30 @@ is at `/phone/` there). To run your own, deploy `relay/` (a small Cloudflare Wor
 in `phone/`) and name it in `BLOB_RELAY`. `BLOB_RELAY=''` turns phones off: Blob then says plainly that phone pairing
 isn't set up.
 
-## Let an AI use this computer
+## Your other computers
 
-An AI session on another computer (Claude Code, or any agent that speaks MCP) can work on a computer that has Blob:
-run commands, read and change files, and use the screen and apps. That computer does not need Claude Code.
+Blob is a portal between your computers: an AI on one of them (Claude Code or Codex) can work on another one that has
+Blob, running commands, reading and changing files, and using its screen and apps. The other computer does not need
+Claude Code or Codex.
 
-1. On the computer to be used, say "let an AI use this computer". A card shows a link and a Copy button.
-2. On the AI's computer, add the link as an MCP server (the link goes in quotes):
+**Link them once.** On the computer to add, tell Blob "link this computer": it shows a code for 5 minutes. On one of
+your other computers, tell Blob "add a computer" and type the code into the card. Every computer you link this way
+knows all the others.
 
-   ```
-   claude mcp add remote -- npx -y theblob remote "<link>"
-   ```
+**Then just ask.** Blob adds a `blob-computers` tool to Claude Code and Codex on each linked computer. In any session
+there, the AI can call `list_computers` (your computers, and which are on) and `use_computer` with a name. That
+computer's Blob asks "An AI on <computer> wants to use this computer … Allow?". On Yes, its `bash`, `read_file`,
+`write_file`, `edit_file`, `glob`, `grep` and screen tools appear in the session and run there, as that user.
 
-   From a clone of this repository (after `npm run build`): `claude mcp add remote -- node <clone>/dist/remote.mjs "<link>"`.
+While an AI works there, that computer's bubble says "An AI on <computer> is using this computer", every step is in
+its Log, and Stop ends it at once. A session also ends after an hour with no step, when the AI's session closes, or
+when Blob closes, and the next one is asked again. One AI at a time per computer. "Unlink this computer" takes a
+computer out; uninstalling Blob does too.
 
-3. When the session first connects, Blob asks "An AI wants to use this computer … Allow?". On Yes the session gets
-   `bash`, `read_file`, `write_file`, `edit_file`, `glob`, `grep` and the screen tools, and runs them as you. On No the
-   link stops working.
-
-While a session works, the card says "An AI is using this computer", every step shows in the Log, and Stop ends it
-at once. It also ends after an hour with no step, when the session closes, or when Blob closes. An unused link ends
-after 10 minutes, and an ended link never works again: for the next session, ask for a new one. The connection goes through the same relay as your phone,
-encrypted end to end: the relay forwards bytes it cannot read.
+Each linked Blob keeps a door open on the same relay your phone uses. Its address and keys come from a secret only your
+computers have (in `~/.blob/family.json`), so no one else can find it or knock, and everything through it is
+encrypted end to end: the relay forwards bytes it cannot read. The link code is stretched (PBKDF2, 600 000 rounds), so
+the relay cannot guess it from what it sees either.
 
 ## Updates
 
@@ -232,7 +234,7 @@ outside Blob too. The folder you cloned stays as well; delete it yourself.
 State in `~/.blob/`: `settings.json`, `memory.md`, `schedule.json`, `shortcuts.json`, `habits.json`, `activity.jsonl`,
 `pair.json`, `logs/` (on a Mac also `blob-app.log`, Blob.app's output), `start.cmd` (Windows, when Blob starts at
 sign-in), what the app entry starts: `launch.cmd` and `launcher.json` (Windows), `launch.sh` (macOS, Linux),
-`uninstall.ps1` (Windows: what Settings > Apps runs), and for
+`uninstall.ps1` (Windows: what Settings > Apps runs), `family.json` (your other computers), and for
 updates `app/` (the installed versions) and `update.json` (a version you said No to).
 
 ## Develop

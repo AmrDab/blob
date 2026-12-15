@@ -1,6 +1,6 @@
-// Remote access: an AI session on another computer works on this one, through Blob (remote-host.ts on this side,
-// remote.ts on the session's side). They talk through the phone relay, in a room of their own, with the phone
-// pairing's end-to-end crypto (pair-crypto.ts): the relay forwards ciphertext and reads nothing.
+// Remote access: an AI on another of the user's computers works on this one, through Blob (remote-host.ts on this
+// side, remote.ts on the AI's side, which computers-mcp.ts starts). They talk through the phone relay, in a session room
+// of their own, with the phone pairing's end-to-end crypto (pair-crypto.ts): the relay forwards ciphertext only.
 // No Node imports: both sides bundle this file.
 import { b64url, unb64url } from './pair-crypto.ts';
 
@@ -23,21 +23,7 @@ export type Part = { t: 'part'; g: string; i: number; of: number; data: string }
 export type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string };
 export interface ToolInfo { name: string; description?: string; inputSchema: Record<string, unknown> }
 
-/** The link the person gives the session. The room and the secret are in the fragment, as in the phone's QR link. */
-export const remoteLink = (site: string, room: string, secret: string) => `${site.replace(/\/+$/, '')}/agent/#r=${room}&k=${secret}`;
-
-export function parseLink(link: string): { site: string; room: string; secret: string } | null {
-  try {
-    const u = new URL(link.trim());
-    if (!/^https?:$/.test(u.protocol) || !/\/agent\/?$/.test(u.pathname)) return null;
-    const p = new URLSearchParams(u.hash.replace(/^#/, ''));
-    const room = p.get('r') ?? '', secret = p.get('k') ?? '';
-    if (!/^[\w-]{22}$/.test(room) || !/^[\w-]{43}$/.test(secret)) return null;
-    return { site: u.origin + u.pathname.replace(/\/agent\/?$/, ''), room, secret };
-  } catch { return null; }
-}
-
-/** The session's id for the relay (its "phone" id): the same for whoever holds the link, so a reconnect takes its own place. */
+/** The AI side's id for the session room's relay (its "phone" id): from the room's secret, so a reconnect takes its own place. */
 export async function agentId(secret: string): Promise<string> {
   const d = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`blob-agent ${secret}`)));
   return b64url(d.slice(0, 16));

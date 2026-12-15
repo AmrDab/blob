@@ -6,21 +6,11 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Pairing, createRoom, type Socket } from '../src/pair.ts';
 import { RemoteHost, callLine, type HostDeps, type Link } from '../src/remote-host.ts';
-import { Joiner, OWN_TOOLS, PACE, Pacer, WHOLE_BYTES, parseLink, remoteLink, split } from '../src/remote-proto.ts';
+import { Joiner, OWN_TOOLS, PACE, Pacer, WHOLE_BYTES, split } from '../src/remote-proto.ts';
 import { MAX_OUT, clip, editFile, glob, grep, readFile, runOwn, where, writeFile } from '../src/remote-tools.ts';
 import { Remote } from '../src/remote.ts';
 
-describe('the link and the parts', () => {
-  it('the link carries the room and the secret in the fragment, and only a well-formed one is taken', () => {
-    const r = createRoom('https://theblob.pages.dev/');
-    const link = remoteLink(r.site, r.room, r.secret);
-    expect(link).toBe(`https://theblob.pages.dev/agent/#r=${r.room}&k=${r.secret}`);
-    expect(parseLink(link)).toEqual({ site: 'https://theblob.pages.dev', room: r.room, secret: r.secret });
-    expect(parseLink(`https://theblob.pages.dev/phone/#r=${r.room}&k=${r.secret}`)).toBeNull();   // the phone's QR link is not one
-    expect(parseLink('https://theblob.pages.dev/agent/#r=short&k=x')).toBeNull();
-    expect(parseLink('not a link')).toBeNull();
-  });
-
+describe('the parts and the pace', () => {
   it('a long message goes in parts that each fit a relay frame, and comes back whole in any order', () => {
     const small = { t: 'result', id: 'a', content: [{ type: 'text', text: 'hi' }] };
     expect(split(small, 'g')).toEqual([small]);
@@ -306,7 +296,7 @@ describe('end to end: the session and Blob through a fake relay', () => {
       log: () => {}, using: () => {}, ended: why => ended.push(why),
     });
     await p.connect();
-    const agent = new Remote(parseLink(remoteLink(info.site, info.room, info.secret))!, { open: r.open });
+    const agent = new Remote({ site: info.site, room: info.room, secret: info.secret }, { open: r.open });
     await agent.connect();
     const answer = agent.call('bash', { command: 'make test' });
     await until(() => agent.state === 'waiting');
@@ -326,7 +316,7 @@ describe('end to end: the session and Blob through a fake relay', () => {
     const p = new Pairing(info, { open: r.open });
     new RemoteHost({ link: p, approve: async () => false, run: async () => undefined, log: () => {}, using: () => {}, ended: () => {} });
     await p.connect();
-    const agent = new Remote(parseLink(remoteLink(info.site, info.room, info.secret))!, { open: r.open });
+    const agent = new Remote({ site: info.site, room: info.room, secret: info.secret }, { open: r.open });
     await agent.connect();
     const a = await agent.call('bash', { command: 'ls' }, 5000);
     expect(agent.state).toBe('refused');

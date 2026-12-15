@@ -1,11 +1,10 @@
-// Remote access, the AI session's side: an MCP server (stdio) whose tools run on another computer that has Blob.
-//   claude mcp add mac -- node <blob>/dist/remote.mjs "<link from that computer's Blob>"
-// It joins the link's room on the relay in the phone's place, with the same end-to-end crypto (pair-crypto.ts), and
-// passes each tool call to that computer's Blob (remote-host.ts), which asks its person once before anything runs.
+// Remote access, the AI session's side: a session on another of the user's computers (computers-mcp.ts picks it).
+// It joins the session room that computer's Blob made, in the phone's place, with the same end-to-end crypto
+// (pair-crypto.ts), and passes each tool call to that Blob (remote-host.ts), which asks its person once first.
 import { EventEmitter } from 'node:events';
 import { CLOSE, isHello, pairKeys, randomB64url, type Channel, type PairKeys } from './pair-crypto.ts';
 import type { Socket } from './pair.ts';
-import { Joiner, OWN_TOOLS, Pacer, agentId, parseLink, split, type AgentMsg, type Content, type HostMsg, type ToolInfo } from './remote-proto.ts';
+import { Joiner, OWN_TOOLS, Pacer, agentId, split, type AgentMsg, type Content, type HostMsg, type ToolInfo } from './remote-proto.ts';
 
 export type State = 'connecting' | 'waiting' | 'ready' | 'refused' | 'gone';
 export interface Answer { content: Content[]; isError?: boolean }
@@ -28,6 +27,7 @@ export class Remote extends EventEmitter<{ state: [State]; tools: [ToolInfo[]] }
   private line: Promise<unknown> = Promise.resolve();
   private pending = new Map<string, { done: (a: Answer) => void; timer: ReturnType<typeof setTimeout> }>();
   private tries = 0;
+  private inside = false;                           // the relay let this side into the room at least once
   private timer: ReturnType<typeof setTimeout> | undefined;
   private over = false;
   private n = 0;
@@ -48,7 +48,6 @@ export class Remote extends EventEmitter<{ state: [State]; tools: [ToolInfo[]] }
     const url = `${this.link.site.replace(/^http/, 'ws')}/room/${this.link.room}?role=phone&auth=${keys.auth}&dev=${await agentId(this.link.secret)}`;
     const ws = this.ws = this.o.open ? this.o.open(url) : new WebSocket(url) as unknown as Socket;
     ws.binaryType = 'arraybuffer';
-    ws.onopen = () => { this.tries = 0; };
     ws.onmessage = e => {
       this.line = this.line.then(() => (this.ws === ws ? this.got(ws, e.data) : undefined)).catch(() => { /* not from that Blob, or a replay */ });
     };
@@ -56,6 +55,11 @@ export class Remote extends EventEmitter<{ state: [State]; tools: [ToolInfo[]] }
       if (this.ws !== ws || this.over) return;
       this.ws = null;
       this.lost();
+      // the other computer makes the room as it answers: "gone" before this side was ever in means "not made yet"
+      if (e.code === CLOSE.gone && !this.inside && this.tries < 6) {
+        this.timer = setTimeout(() => void this.connect(), 500 * ++this.tries);
+        return;
+      }
       if (e.code === CLOSE.unpaired || e.code === CLOSE.gone || e.code === CLOSE.badAuth) return this.end(this.state === 'waiting' || this.state === 'connecting' ? 'refused' : 'gone');
       this.timer = setTimeout(() => void this.connect(), RETRY_MS[Math.min(this.tries++, RETRY_MS.length - 1)]);
     };
@@ -65,6 +69,8 @@ export class Remote extends EventEmitter<{ state: [State]; tools: [ToolInfo[]] }
     if (typeof data === 'string') {
       const m = JSON.parse(data) as { t: string; on?: boolean };
       if (m.t === 'peer') {
+        this.inside = true;
+        this.tries = 0;                             // let in (a refused socket opens too, then closes)
         this.lost();
         if (m.on) ws.send(await this.keys!.hello());
       } else if (m.t === 'unpaired' || m.t === 'expired') this.end('gone');
@@ -112,7 +118,8 @@ export class Remote extends EventEmitter<{ state: [State]; tools: [ToolInfo[]] }
     }
   }
 
-  private ready(ms: number): Promise<boolean> {
+  /** True once the person there said Yes; false on a No, a dead room, or after `ms`. */
+  ready(ms: number): Promise<boolean> {
     if (this.state === 'ready') return Promise.resolve(true);
     if (this.over) return Promise.resolve(false);
     return new Promise(res => {
@@ -154,31 +161,4 @@ export class Remote extends EventEmitter<{ state: [State]; tools: [ToolInfo[]] }
     this.ws?.close();
     this.ws = null;
   }
-}
-
-/** The MCP server on stdin/stdout. Its tools are Blob's own until the Yes, then the other computer's full list. */
-export async function serve(linkText: string = process.argv[2] ?? ''): Promise<void> {
-  const link = parseLink(linkText);
-  if (!link) {
-    console.error('Usage: remote.mjs "<link>" (the link from the other computer\'s Blob: "let an AI use this computer").');
-    process.exit(2);
-  }
-  const { Server } = await import('@modelcontextprotocol/sdk/server/index.js');
-  const { StdioServerTransport } = await import('@modelcontextprotocol/sdk/server/stdio.js');
-  const { CallToolRequestSchema, ListToolsRequestSchema } = await import('@modelcontextprotocol/sdk/types.js');
-  const remote = new Remote(link, { log: s => console.error(s) });
-  const server = new Server({ name: 'blob-remote', version: '0.1.0' }, {
-    capabilities: { tools: { listChanged: true } },
-    instructions: 'These tools run on another computer, through the Blob app there: a shell, files, and (once the person ' +
-      'there says Yes) its screen and apps. The first call waits until they say Yes on that computer.',
-  });
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: remote.tools as any }));
-  server.setRequestHandler(CallToolRequestSchema, async req => remote.call(req.params.name, (req.params.arguments ?? {}) as Record<string, unknown>) as any);
-  remote.on('tools', () => { void server.sendToolListChanged().catch(() => {}); });
-  await server.connect(new StdioServerTransport());
-  const leave = () => { remote.bye(); setTimeout(() => { remote.close(); process.exit(0); }, 1500); };
-  process.stdin.on('end', leave);
-  process.on('SIGINT', leave);
-  process.on('SIGTERM', leave);
-  void remote.connect();
 }

@@ -21,7 +21,7 @@ export interface Check { id: string; ok: boolean; label: string; fix: string; al
 export type Runner = (command: string, args: string[], timeoutMs?: number, cwd?: string) => Promise<{ ok: boolean; out: string; err?: string }>;
 
 // stdin is closed at once: nothing Blob starts here has anyone to type to it (a sign-in then waits for the browser only).
-const shell: Runner = (command, args, timeoutMs = 20_000, cwd) => new Promise(res =>
+export const shell: Runner = (command, args, timeoutMs = 20_000, cwd) => new Promise(res =>
   execFile(command, args, { env: cleanEnv(), windowsHide: true, timeout: timeoutMs, cwd }, (err, stdout, stderr) => res({ ok: !err, out: String(stdout), err: String(stderr) })).stdin?.end());
 
 /** What clawdcursor's own consent screen says, in short. Agree runs `clawdcursor consent --accept`. */
