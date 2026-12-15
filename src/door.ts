@@ -120,6 +120,9 @@ export interface DoorDeps {
 /** This computer's door: open while Blob runs. */
 export class Door {
   private p: Pairing | null = null;
+  // the door at the secret before the last switch, open (for new secrets only) while this computer still has secrets to
+  // hand out: another of yours that switched at the same time can only reach this one there
+  private back: Pairing | null = null;
   private over = false;
   private timer: ReturnType<typeof setInterval> | undefined;
 
@@ -153,7 +156,7 @@ export class Door {
       const c = await introduced(f, m.intro);
       if (c && c.id === m.by && merge(f, [c])) { this.d.save(f); who = await signer(f, m); }
     }
-    if (!who || this.p !== p) return;
+    if (!who || (this.p !== p && this.back !== p) || (this.back === p && m.t !== 'rekey')) return;
     const reply = async (r: object) => p.post(await sign(f, r, who.id));
     if (who.id === f.me.id) { if (m.t === 'sync') await reply({ t: 'synced' }); return; }   // its own knock
     if (m.t === 'sync') {
@@ -172,19 +175,22 @@ export class Door {
       const g = await openSealed(f, m.key, m.epoch), was = f.epoch ?? 0;
       // a newer secret (several newer, for a computer that was off); at the same number (two removals at once) the
       // smaller one, so all end on the same
-      const take = !!g && (m.epoch > was || (m.epoch === was && g < f.g));
+      if (!g) return;
+      const take = m.epoch > was || (m.epoch === was && g < f.g);
       if (take) {
         const old = f.g;
-        f.g = g!;
+        f.g = g;
         f.epoch = m.epoch;
-        learn(f, m, who.id, true);
         f.pending ??= {};
         for (const id of Array.isArray(m.pending) ? m.pending : []) if (f.list.some(c => c.id === id)) f.pending[id] ??= old;
-        this.d.save(f);
         this.d.log?.(`a new family secret from ${who.name}`);
+      }
+      // its removals count even when its secret is not the one kept (two removals at once: both computers go)
+      if (learn(f, m, who.id, true) || take) {
+        this.d.save(f);
         this.d.changed?.();                         // a session from a removed computer stops now
       }
-      if (g) await reply({ t: 'rekeyed' });
+      await reply({ t: 'rekeyed' });
       if (take) setTimeout(() => void this.restart(), 1500);   // the answer leaves first
     }
   }
@@ -214,13 +220,14 @@ export class Door {
         if (now?.pending?.[id] === g) { delete now.pending[id]; this.d.save(now); }
       }
     }));
+    if (this.back && !Object.keys(this.d.family()?.pending ?? {}).length) { this.back.unpair(); this.back = null; }
   }
 
-  /** The door at the family secret there is now: the old room is ended at the relay. */
+  /** The door at the family secret there is now; the old one stays as the back door until all is handed out. */
   private async restart(): Promise<void> {
-    const old = this.p;
+    this.back?.unpair();
+    this.back = this.p;
     this.p = null;
-    old?.unpair();
     await this.start();
   }
 
@@ -238,9 +245,9 @@ export class Door {
     await syncAll(f, this.d.save, { open: this.d.open_ });
   }
 
-  stop(): void { this.over = true; clearInterval(this.timer); this.p?.close(); this.p = null; }
-  /** This computer leaves your computers (unlink, uninstall): its door is ended at the relay. */
-  end(): void { this.over = true; clearInterval(this.timer); this.p?.unpair(); this.p = null; }
+  stop(): void { this.over = true; clearInterval(this.timer); this.p?.close(); this.back?.close(); this.p = this.back = null; }
+  /** This computer leaves your computers (unlink, uninstall): its doors are ended at the relay. */
+  end(): void { this.over = true; clearInterval(this.timer); this.p?.unpair(); this.back?.unpair(); this.p = this.back = null; }
 }
 
 // ── linking a computer ──────────────────────────────────────────────────────

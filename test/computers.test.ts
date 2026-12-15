@@ -270,6 +270,22 @@ describe('removing a computer', () => {
     door.stop();
   });
 
+  it('two computers removed at the same time from two places: both are out everywhere, on one secret', async () => {
+    const r = relay(), [a, b, c, d] = await linked('Office PC', 'MacBook', 'Laptop', 'Old laptop');
+    const da = doorOf_(r, a), db = doorOf_(r, b);
+    await Promise.all([da.start(), db.start()]);
+    await Promise.all([da.remove(c.me.id), db.remove(d.me.id)]);
+    await new Promise(res => setTimeout(res, 2500));
+    await da.deliver();
+    await db.deliver();
+    await until(() => a.g === b.g && (a.revoked ?? []).length === 2 && (b.revoked ?? []).length === 2);
+    expect(a.g).toBe(b.g);
+    expect([...a.revoked!].sort()).toEqual([c.me.id, d.me.id].sort());
+    expect([...b.revoked!].sort()).toEqual([c.me.id, d.me.id].sort());
+    expect([a.list.map(x => x.name), b.list.map(x => x.name)]).toEqual([['MacBook'], ['Office PC']]);
+    da.stop(); db.stop();
+  }, 30_000);
+
   it('"unlink this computer": one of the others that is on removes it', async () => {
     const r = relay(), [a, b] = await linked('Office PC', 'MacBook');
     const door = doorOf_(r, a);
