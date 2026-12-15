@@ -2,7 +2,7 @@
 // which of your computers there are (list_computers), picks one (use_computer), and from then on that computer's tools
 // (a shell, files, its screen) are this server's tools. That computer's Blob asks its person Yes first, every session.
 import { knockOn, syncAll, type Open } from './door.ts';
-import { find, loadFamily, meOf, saveFamily, type Computer, type Family } from './family.ts';
+import { find, loadFamily, saveFamily, type Computer, type Family } from './family.ts';
 import type { ToolInfo } from './remote-proto.ts';
 import { Remote, type Answer } from './remote.ts';
 
@@ -49,7 +49,7 @@ export class Portal {
       const c = find(f, String(args.name ?? ''));
       if (!c) return say(`No computer is called "${String(args.name ?? '')}". These are: ${f.list.map(x => x.name).join(', ')}.`, true);
       this.end();
-      const r = await knockOn(f, c, { t: 'open', from: meOf(f) }, { open: this.o.open, timeoutMs: 10_000 });
+      const r = await knockOn(f, c, { t: 'open' }, { open: this.o.open, timeoutMs: 10_000 });
       if (r?.t === 'busy') return say(`${c.name} is being used by another AI session now. Try again when it is done.`, true);
       if (r?.t !== 'room' || typeof r.room !== 'string' || typeof r.secret !== 'string') return say(`${c.name} did not answer: it is off, asleep, or Blob is not open there.`, true);
       const remote = this.remote = new Remote({ site: f.site, room: r.room, secret: r.secret }, { open: this.o.open, log: this.o.log });

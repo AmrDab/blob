@@ -27,8 +27,8 @@ import { os } from './os/index.ts';
 import type { Overlay } from './overlay.ts';
 import { keepOwnUiFile } from './own-ui.ts';
 import { RemoteHost } from './remote-host.ts';
-import { Door, enterCode, showCode, syncAll } from './door.ts';
-import { familyFile, forgetFamily, loadFamily, newFamily, readCode, saveFamily, type Computer, type Family } from './family.ts';
+import { Door, enterCode, leave, showCode, syncAll } from './door.ts';
+import { find, familyFile, forgetFamily, loadFamily, newFamily, readCode, removeComputer, saveFamily, type Computer, type Family } from './family.ts';
 import { clawdScreen, runOwn } from './remote-tools.ts';
 import { Pairing, createRoom, loadRoom, pairFile, qrSvg, qrUrl, saveRoom, type Reply, type RoomInfo } from './pair.ts';
 import { persona } from './persona.ts';
@@ -464,6 +464,7 @@ function closeQr(say?: string): void {
 // opens a session room, asks its person Yes, and shows a banner with Stop while the AI works there.
 const FAMILY = familyFile(HOME);
 let remote: RemoteHost | null = null;
+let remoteFrom = '';                                // the computer whose AI that is
 let door: Door | null = null;
 let linking: { cancel(): void } | null = null;
 const remoteCard = (r: { name: string } | null) => send({ type: 'remote', remote: r });
@@ -476,6 +477,7 @@ function openSession(from: Computer): { room: string; secret: string } | null {
   if (!RELAY || remote) return null;
   const info = createRoom(RELAY);
   const p = new Pairing(info);
+  remoteFrom = from.id;
   const r = remote = new RemoteHost({
     link: p,
     approve: () => questions.ask(`An AI on ${from.name} wants to use this computer: run commands, change files and use the screen, as you, until you press Stop. Allow?`, 5 * 60_000),
@@ -499,8 +501,15 @@ function openSession(from: Computer): { room: string; secret: string } | null {
 function openDoor(): void {
   const f = family();
   if (!f?.list.length || door) return;
-  const d = door = new Door({ family: () => family() ?? f, save: keepFamily, open: openSession, log: s => console.log(`Blob: ${s}`) });
+  const d = door = new Door({ family: () => family() ?? f, save: keepFamily, open: openSession, changed: alone, log: s => console.log(`Blob: ${s}`) });
   void d.start().then(() => syncAll(family() ?? f, keepFamily)).catch(e => console.log(`Blob: the door did not open (${(e as Error).message})`));
+}
+
+/** No other computer is left (the last one was removed): the door closes and the AIs lose the tools. */
+function alone(): void {
+  if (family()?.list.length) return;
+  door?.end(); door = null;
+  void removePortal().catch(() => {});
 }
 
 // "blob-computers" in Claude Code and Codex on this computer, so any session there can use your other computers.
@@ -540,7 +549,7 @@ async function showLinkCode(): Promise<{ ok: boolean; text: string }> {
   if (!RELAY) return { ok: false, text: "Linking computers isn't set up on this computer (no relay). Tell the user so, plainly" };
   linking?.cancel();
   const f = family();
-  const me = f?.me ?? newFamily(RELAY).me;
+  const me = f?.me ?? (await newFamily(RELAY)).me;
   const l = linking = await showCode(RELAY, me, keepFamily);
   linkCard({ code: l.code });
   void l.done.then(joined => {
@@ -562,7 +571,7 @@ function askLinkCode(): { ok: boolean; text: string } {
 async function enterLinkCode(typed: string): Promise<void> {
   if (!RELAY) return;
   if (!readCode(typed)) { linkCard({ enter: true, error: 'That is not a code: 10 letters and numbers, like K7Q4M-2XD9P.' }); return; }
-  const f = family() ?? newFamily(RELAY);
+  const f = family() ?? await newFamily(RELAY);
   if (!existsSync(FAMILY)) keepFamily(f);
   caption('Linking…');
   const c = await enterCode(f, typed, keepFamily).catch(() => null);
@@ -570,14 +579,40 @@ async function enterLinkCode(typed: string): Promise<void> {
   linked(c.name);
 }
 
-/** "Unlink this computer": it leaves your other computers; they forget it at their next look. */
-async function unlinkComputer(): Promise<{ ok: boolean; text: string }> {
-  if (!family()) return { ok: true, text: 'This computer is not linked to any other. Tell the user so' };
+/** This computer leaves your others: one of them that is on removes it (and gives the rest a new key); then it forgets. */
+async function leaveFamily(): Promise<Computer | null> {
+  const f = family();
+  const by = f?.list.length ? await leave(f).catch(() => null) : null;
   remote?.stop();
   door?.end(); door = null;
   forgetFamily(FAMILY);
   await removePortal().catch(() => {});
-  return { ok: true, text: 'This computer is unlinked: its door is closed, so no AI on the user\'s other computers can reach it, and it forgot the key to theirs. Tell the user so, briefly. If they unlink because a computer was lost or stolen, say plainly that Blob cannot yet lock that computer out of the others' };
+  return by;
+}
+
+/** "Unlink this computer". */
+async function unlinkComputer(): Promise<{ ok: boolean; text: string }> {
+  if (!family()?.list.length) return { ok: true, text: 'This computer is not linked to any other. Tell the user so' };
+  const by = await leaveFamily();
+  return { ok: true, text: by
+    ? `This computer is unlinked: ${by.name} removed it from the user's computers, and they no longer accept it. Tell the user so, briefly`
+    : 'This computer is unlinked and forgot its keys, so it can no longer reach the user\'s other computers. None of them was on to hear it, so they still list it until it is removed there ("remove a computer"). Tell the user so, briefly' };
+}
+
+/** "Remove a computer" (a lost or stolen one, or one given away), from here. The user said Yes on the card. */
+async function removeOne(name: string): Promise<{ ok: boolean; text: string }> {
+  const f = family();
+  if (!f?.list.length) return { ok: false, text: 'No other computers are linked to this one. Tell the user so' };
+  const c = find(f, name);
+  if (!c) return { ok: false, text: `No computer is called "${name}". These are: ${f.list.map(x => x.name).join(', ')}. Ask the user which one` };
+  if (remote && remoteFrom === c.id) remote.stop();
+  if (door) await door.remove(c.id);
+  else { removeComputer(f, c.id); keepFamily(f); }
+  const left = family()?.list ?? [];
+  alone();
+  return { ok: true, text: `${c.name} is removed: it can no longer reach the user's other computers, and they refuse it. ` +
+    (left.length ? `Blob is giving the others a new key it never sees; any that are off get it the next time they are on with Blob open. ` : '') +
+    'Tell the user so, briefly' };
 }
 
 // ── updates (update.ts) ──────────────────────────────────────────────────────
@@ -678,8 +713,8 @@ async function sendReport(what: string): Promise<{ ok: boolean; text: string }> 
 async function uninstall(): Promise<{ ok: boolean; text: string }> {
   const u = os.launcher?.uninstall;
   if (!u) return { ok: false, text: 'Uninstalling is not built for this system yet. Tell the user so, briefly' };
-  door?.end(); door = null;                         // this computer leaves your others, and the AIs lose the tools
-  await removePortal().catch(() => {});
+  if (family()?.list.length) await leaveFamily();   // this computer leaves your others, and the AIs lose the tools
+  else { door?.end(); door = null; await removePortal().catch(() => {}); }
   const f = u.footprint(homedir(), HOME, OWN);
   try {
     // a folder of its own with a random name (0700): no other user can put a script there first
@@ -702,6 +737,7 @@ async function selfAction(body: any): Promise<{ ok: boolean; text: string }> {
   if (body.action === 'uninstall') return uninstall();   // the user said Yes on the card
   if (body.action === 'link') return body.side === 'enter' ? askLinkCode() : showLinkCode();
   if (body.action === 'unlink') return unlinkComputer();
+  if (body.action === 'remove') return removeOne(str(body.name));
   if (body.action === 'setup') {                    // "use Codex" when it is not set up: the user said Yes on the card
     const b = BRAINS.find(x => x === body.brain);
     if (!b) return { ok: false, text: 'Blob does not know that' };

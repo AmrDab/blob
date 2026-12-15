@@ -19,7 +19,7 @@ import { brains } from './setup.ts';
 import { activityFile, forgetActivity, topActivity } from './watch.ts';
 
 /** What only the host can do. The host answers with a line for the model. */
-export type HostAction = 'save_shortcut' | 'pair' | 'unpair' | 'update' | 'setup' | 'report' | 'uninstall' | 'link' | 'unlink';
+export type HostAction = 'save_shortcut' | 'pair' | 'unpair' | 'update' | 'setup' | 'report' | 'uninstall' | 'link' | 'unlink' | 'remove';
 export type Host = (action: HostAction, body?: Record<string, unknown>) => Promise<{ ok: boolean; text: string }>;
 
 export interface SelfDeps {
@@ -168,6 +168,13 @@ export function selfTools(d: SelfDeps) {
 
     /** This computer leaves the user's other computers. */
     unlink_computer(): Promise<ToolResult> { return viaHost('unlink'); },
+
+    /** Another of the user's computers is removed from here (lost, stolen, given away): the others lock it out. */
+    async remove_computer(name: string): Promise<ToolResult> {
+      if (!(await d.ask(`Remove ${name.slice(0, 64)}?`, 'It can no longer reach your other computers, and no AI on it can use them. ' +
+        'To use it again, link it again with a code.'))) return NO();
+      return viaHost('remove', { name });
+    },
 
     /** Everything of Blob's goes, so a new install starts at the first run again (launcher.ts: footprint). */
     async uninstall(): Promise<ToolResult> {
@@ -340,6 +347,11 @@ export async function serve(): Promise<void> {
     description: "This computer leaves the user's other computers: no AI on them can reach it, nor it them (\"unlink this computer\").",
     inputSchema: {},
   }, async () => reply(await tools.unlink_computer()));
+  server.registerTool('remove_computer', {
+    description: "Remove another of the user's linked computers from here (\"remove my old laptop\", a lost or stolen one, " +
+      'one given away): it is locked out of all the others. The user is asked first.',
+    inputSchema: { name: z.string().describe('The computer, as the user named it') },
+  }, async ({ name }) => reply(await tools.remove_computer(name)));
   server.registerTool('uninstall', {
     description: 'Uninstall Blob from this computer ("uninstall Blob", "remove yourself"): everything of Blob\'s goes and Blob ' +
       'closes, so a new install starts at the first run. The user is asked first.',

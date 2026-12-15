@@ -162,13 +162,18 @@ computer's Blob asks "An AI on <computer> wants to use this computer … Allow?"
 
 While an AI works there, that computer's bubble says "An AI on <computer> is using this computer", every step is in
 its Log, and Stop ends it at once. A session also ends after an hour with no step, when the AI's session closes, or
-when Blob closes, and the next one is asked again. One AI at a time per computer. "Unlink this computer" takes a
-computer out; uninstalling Blob does too.
+when Blob closes, and the next one is asked again. One AI at a time per computer.
+
+**Take one out.** "Unlink this computer" takes the computer you say it on out; uninstalling Blob does too. For one you
+no longer have (lost, stolen, given away), tell Blob on any of your other computers "remove my old laptop". The others
+then refuse it and move to a new shared key that it never gets. A computer that is off at the time gets the new key the
+next time it is on with Blob open.
 
 Each linked Blob keeps a door open on the same relay your phone uses. Its address and keys come from a secret only your
 computers have (in `~/.blob/family.json`), so no one else can find it or knock, and everything through it is
-encrypted end to end: the relay forwards bytes it cannot read. The link code is stretched (PBKDF2, 600 000 rounds), so
-the relay cannot guess it from what it sees either.
+encrypted end to end: the relay forwards bytes it cannot read. Each computer also has its own keys: everything it sends
+through a door is signed, and a new shared key is sealed to each computer's own key. The link code is stretched
+(PBKDF2, 600 000 rounds), so the relay cannot guess it from what it sees either.
 
 ## Updates
 
