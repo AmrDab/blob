@@ -1,6 +1,6 @@
-// Blob as a portal: the MCP server Blob adds to Claude Code and Codex on this computer ("blob-computers"). The AI asks
-// which of your computers there are (list_computers), picks one (use_computer), and from then on that computer's tools
-// (a shell, files, its screen) are this server's tools. That computer's Blob asks its person Yes first, every session.
+// Portal mode: the MCP server Blob adds to Claude Code and Codex on this computer ("blob-portal"). The AI asks which of
+// your computers there are (list_portals) and enters one (enter_portal): that computer's Blob opens a portal (its person
+// says Yes first, every time), and from then on its tools (a shell, files, its screen) are this server's tools.
 import { knockOn, syncAll, type Open } from './door.ts';
 import { find, loadFamily, saveFamily, type Computer, type Family } from './family.ts';
 import type { ToolInfo } from './remote-proto.ts';
@@ -10,15 +10,16 @@ export const YES_WAIT_MS = 6 * 60_000;             // the Yes card there waits 5
 
 const PORTAL_TOOLS: ToolInfo[] = [
   {
-    name: 'list_computers',
-    description: "The user's other computers that have Blob, and which of them are on now. Call it to see where you can work.",
+    name: 'list_portals',
+    description: "The user's other computers that have Blob, and which of them are on now: each can open a portal for you. " +
+      'Call it to see where you can work.',
     inputSchema: { type: 'object', properties: {} },
   },
   {
-    name: 'use_computer',
-    description: "Work on one of the user's other computers, by its name from list_computers. Its Blob asks the person there " +
-      'Yes or No; after a Yes, that computer\'s tools (bash, read_file, write_file, edit_file, glob, grep and its screen ' +
-      'tools) appear here and run there, as that user. One computer at a time: using another ends this one.',
+    name: 'enter_portal',
+    description: "Enter a portal to one of the user's other computers, by its name from list_portals. Its Blob asks the " +
+      'person there to open the portal; once they do, that computer\'s tools (bash, read_file, write_file, edit_file, glob, ' +
+      'grep and its screen tools) appear here and run there, as that user. One portal at a time: entering another leaves this one.',
     inputSchema: { type: 'object', required: ['name'], properties: { name: { type: 'string', description: 'The computer\'s name.' } } },
   },
 ];
@@ -38,29 +39,29 @@ export class Portal {
 
   async call(name: string, args: Record<string, unknown>): Promise<Answer> {
     const f = this.o.family();
-    if (name === 'list_computers') {
+    if (name === 'list_portals') {
       if (!f?.list.length) return say('No other computers are linked to this one. To link one: on that computer, tell Blob "link this computer"; it shows a code. Then tell Blob here "add a computer" and type the code.');
       const on = new Set((await syncAll(f, this.o.save, { open: this.o.open, timeoutMs: 6000 })).map(c => c.id));
-      const lines = f.list.map(c => `- ${c.name}: ${on.has(c.id) ? 'on' : 'off, or Blob is not open there'}${this.on?.id === c.id ? ' (in use now)' : ''}`);
+      const lines = f.list.map(c => `- ${c.name}: ${on.has(c.id) ? 'on' : 'off, or Blob is not open there'}${this.on?.id === c.id ? ' (you are in its portal now)' : ''}`);
       return say(`The user's computers with Blob:\n${lines.join('\n')}`);
     }
-    if (name === 'use_computer') {
-      if (!f?.list.length) return say('No other computers are linked to this one. Call list_computers for how to link one.', true);
+    if (name === 'enter_portal') {
+      if (!f?.list.length) return say('No other computers are linked to this one. Call list_portals for how to link one.', true);
       const c = find(f, String(args.name ?? ''));
       if (!c) return say(`No computer is called "${String(args.name ?? '')}". These are: ${f.list.map(x => x.name).join(', ')}.`, true);
       this.end();
       const r = await knockOn(f, c, { t: 'open' }, { open: this.o.open, timeoutMs: 10_000 });
-      if (r?.t === 'busy') return say(`${c.name} is being used by another AI session now. Try again when it is done.`, true);
+      if (r?.t === 'busy') return say(`${c.name} has a portal open for another AI session now. Try again when it is closed.`, true);
       if (r?.t !== 'room' || typeof r.room !== 'string' || typeof r.secret !== 'string') return say(`${c.name} did not answer: it is off, asleep, or Blob is not open there.`, true);
       const remote = this.remote = new Remote({ site: f.site, room: r.room, secret: r.secret }, { open: this.o.open, log: this.o.log });
       this.on = c;
       remote.on('tools', () => this.o.changed?.());
       remote.on('state', s => { if ((s === 'refused' || s === 'gone') && this.remote === remote) { this.remote = null; this.on = null; this.o.changed?.(); } });
       void remote.connect();
-      if (!(await remote.ready(this.o.yesWaitMs ?? YES_WAIT_MS))) return say(`The person at ${c.name} said No (or did not answer in time). Nothing was done there.`, true);
-      return say(`You are on ${c.name} now: its person said Yes. Its tools are listed here now (bash, read_file, write_file, edit_file, glob, grep and its screen tools); they run on ${c.name}. A banner there shows you are working, and they can press Stop.`);
+      if (!(await remote.ready(this.o.yesWaitMs ?? YES_WAIT_MS))) return say(`The person at ${c.name} did not open the portal (they said No, or did not answer in time). Nothing was done there.`, true);
+      return say(`You are through the portal to ${c.name}: its person opened it. Its tools are listed here now (bash, read_file, write_file, edit_file, glob, grep and its screen tools); they run on ${c.name}. A banner there shows the portal is open, and they can close it at any time.`);
     }
-    if (!this.remote) return say(`"${name}" runs on one of the user's other computers: call use_computer first.`, true);
+    if (!this.remote) return say(`"${name}" runs on one of the user's other computers: call enter_portal first.`, true);
     return this.remote.call(name, args);
   }
 
@@ -79,10 +80,10 @@ export async function serve(): Promise<void> {
   const { Server } = await import('@modelcontextprotocol/sdk/server/index.js');
   const { StdioServerTransport } = await import('@modelcontextprotocol/sdk/server/stdio.js');
   const { CallToolRequestSchema, ListToolsRequestSchema } = await import('@modelcontextprotocol/sdk/types.js');
-  const server = new Server({ name: 'blob-computers', version: '0.1.0' }, {
+  const server = new Server({ name: 'blob-portal', version: '0.1.0' }, {
     capabilities: { tools: { listChanged: true } },
-    instructions: "Blob's portal to the user's other computers. list_computers shows them; use_computer picks one (its person " +
-      'says Yes there first); then that computer\'s shell, files and screen tools appear here and run there.',
+    instructions: "Portal mode: Blob's portals to the user's other computers. list_portals shows them; enter_portal enters " +
+      'one (its person opens the portal there first); then that computer\'s shell, files and screen tools appear here and run there.',
   });
   const portal = new Portal({
     family: () => loadFamily(), save: f => saveFamily(f), log: s => console.error(s),

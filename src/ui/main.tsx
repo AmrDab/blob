@@ -537,9 +537,9 @@ function App() {
         {remote && (
           <Slot observe>
             <div className="card ask" data-card="remote">
-              <Title text={`An AI on ${remote.name} is using this computer`} wait={wait} />
-              <div>Every step it takes is in the Log. Stop ends it at once.</div>
-              <div className="row"><button className="btn strong" onClick={() => void post('/remote/stop')}>Stop</button></div>
+              <Title text={`Portal open: an AI on ${remote.name} is here`} wait={wait} />
+              <div>Every step it takes is in the Log. Close shuts the portal at once.</div>
+              <div className="row"><button className="btn strong" onClick={() => void post('/remote/stop')}>Close</button></div>
             </div>
           </Slot>
         )}

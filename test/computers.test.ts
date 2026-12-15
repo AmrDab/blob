@@ -325,13 +325,13 @@ describe('an AI on one computer uses another through Blob', () => {
     await mac.door.start();
     let changed = 0;
     const portal = new Portal({ family: () => a, save: () => {}, open: r.open, changed: () => changed++ });
-    expect(portal.tools.map(t => t.name)).toEqual(['list_computers', 'use_computer']);
-    expect((await portal.call('list_computers', {})).content[0]).toEqual({ type: 'text', text: "The user's computers with Blob:\n- MacBook: on" });
+    expect(portal.tools.map(t => t.name)).toEqual(['list_portals', 'enter_portal']);
+    expect((await portal.call('list_portals', {})).content[0]).toEqual({ type: 'text', text: "The user's computers with Blob:\n- MacBook: on" });
     expect((await portal.call('bash', { command: 'uname' })).isError).toBe(true);           // no computer picked yet
-    const used = await portal.call('use_computer', { name: 'mac' });
+    const used = await portal.call('enter_portal', { name: 'mac' });
     expect(used.isError).toBeUndefined();
-    expect((used.content[0] as any).text).toMatch(/^You are on MacBook now/);
-    expect(portal.tools.map(t => t.name)).toEqual(expect.arrayContaining(['list_computers', 'use_computer', 'bash', 'read_file', 'grep']));
+    expect((used.content[0] as any).text).toMatch(/^You are through the portal to MacBook/);
+    expect(portal.tools.map(t => t.name)).toEqual(expect.arrayContaining(['list_portals', 'enter_portal', 'bash', 'read_file', 'grep']));
     expect(changed).toBeGreaterThan(0);
     expect((await portal.call('bash', { command: 'uname' })).content[0]).toEqual({ type: 'text', text: 'Darwin' });
     expect(ran).toEqual(['bash uname']);
@@ -359,10 +359,10 @@ describe('an AI on one computer uses another through Blob', () => {
     const mac = macBlob(r, b, false, ran);
     await mac.door.start();
     const portal = new Portal({ family: () => a, save: () => {}, open: r.open, yesWaitMs: 5000 });
-    const used = await portal.call('use_computer', { name: 'MacBook' });
+    const used = await portal.call('enter_portal', { name: 'MacBook' });
     expect(used.isError).toBe(true);
-    expect((used.content[0] as any).text).toMatch(/said No/);
-    expect(portal.tools.map(t => t.name)).toEqual(['list_computers', 'use_computer']);
+    expect((used.content[0] as any).text).toMatch(/did not open the portal/);
+    expect(portal.tools.map(t => t.name)).toEqual(['list_portals', 'enter_portal']);
     expect(ran).toEqual([]);
     mac.door.stop();
   }, 20_000);
@@ -370,10 +370,10 @@ describe('an AI on one computer uses another through Blob', () => {
   it('a computer that is off, an unknown name, and no linked computers each say so', async () => {
     const r = relay(), [a] = await linked('Office PC', 'MacBook'), lone = await newFamily(SITE);
     const portal = new Portal({ family: () => a, save: () => {}, open: r.open });
-    expect((await portal.call('list_computers', {})).content[0]).toEqual({ type: 'text', text: "The user's computers with Blob:\n- MacBook: off, or Blob is not open there" });
-    expect(((await portal.call('use_computer', { name: 'MacBook' })).content[0] as any).text).toMatch(/did not answer/);
-    expect(((await portal.call('use_computer', { name: 'Linux box' })).content[0] as any).text).toMatch(/No computer is called "Linux box"\. These are: MacBook\./);
+    expect((await portal.call('list_portals', {})).content[0]).toEqual({ type: 'text', text: "The user's computers with Blob:\n- MacBook: off, or Blob is not open there" });
+    expect(((await portal.call('enter_portal', { name: 'MacBook' })).content[0] as any).text).toMatch(/did not answer/);
+    expect(((await portal.call('enter_portal', { name: 'Linux box' })).content[0] as any).text).toMatch(/No computer is called "Linux box"\. These are: MacBook\./);
     const alone = new Portal({ family: () => lone, save: () => {}, open: r.open });
-    expect(((await alone.call('list_computers', {})).content[0] as any).text).toMatch(/No other computers are linked/);
+    expect(((await alone.call('list_portals', {})).content[0] as any).text).toMatch(/No other computers are linked/);
   }, 30_000);
 });

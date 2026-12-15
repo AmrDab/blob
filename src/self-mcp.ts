@@ -337,8 +337,8 @@ export async function serve(): Promise<void> {
     description: 'Look for a newer Blob and update to it ("check for updates", "update yourself"). The user is asked first.', inputSchema: {},
   }, async () => reply(await tools.update()));
   server.registerTool('link_computer', {
-    description: "Link this computer with another of the user's computers that has Blob, so an AI on either can work on " +
-      'the other (after a Yes there). side "show": this is the computer being added ("link this computer"): a code ' +
+    description: "Link this computer with another of the user's computers that has Blob, so an AI on either can enter a " +
+      'portal to the other (portal mode: the person there opens it with a Yes). side "show": this is the computer being added ("link this computer"): a code ' +
       'shows on the bubble. side "enter": the user is adding another computer here ("add a computer"): a card asks for ' +
       'the code that computer shows. Linking is once per computer.',
     inputSchema: { side: z.enum(['show', 'enter']) },

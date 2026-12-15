@@ -460,7 +460,7 @@ function closeQr(say?: string): void {
 
 // ── your computers (family.ts, door.ts, remote-host.ts) ──────────────────────
 // Linked with a code once, your computers each keep a door open on the relay. An AI on one of them (the
-// "blob-computers" tools Blob adds to Claude Code and Codex: computers-mcp.ts) knocks on another's door; that Blob
+// "blob-portal" tools Blob adds to Claude Code and Codex: computers-mcp.ts) knocks on another's door; that Blob
 // opens a session room, asks its person Yes, and shows a banner with Stop while the AI works there.
 const FAMILY = familyFile(HOME);
 let remote: RemoteHost | null = null;
@@ -480,17 +480,17 @@ function openSession(from: Computer): { room: string; secret: string } | null {
   remoteFrom = from.id;
   const r = remote = new RemoteHost({
     link: p,
-    approve: () => questions.ask(`An AI on ${from.name} wants to use this computer: run commands, change files and use the screen, as you, until you press Stop. Allow?`, 5 * 60_000),
+    approve: () => questions.ask(`Open a portal for the AI on ${from.name}? It can run commands, change files and use the screen here, as you, until you close it.`, 5 * 60_000),
     run: (tool, args) => runOwn(tool, args),
     screen: clawdScreen,
     log: (tool, line, ok) => row({ kind: 'call', tool: from.name, action: tool, outcome: ok ? 'ok' : 'error', line }),
-    using: on => { remoteCard(on ? { name: from.name } : null); if (on) caption(`An AI on ${from.name} is using this computer.`); },
+    using: on => { remoteCard(on ? { name: from.name } : null); if (on) caption(`Portal open: an AI on ${from.name} is here.`); },
     ended: why => {
       if (remote === r) remote = null;
       remoteCard(null);
-      if (why === 'stopped') caption(`Stopped: the AI on ${from.name} can no longer use this computer.`);
-      else if (why === 'idle') caption('The AI session ended after an hour with nothing to do.');
-      else if (why === 'bye') caption(`The AI on ${from.name} is done.`);
+      if (why === 'stopped') caption(`Portal closed: the AI on ${from.name} can no longer reach this computer.`);
+      else if (why === 'idle') caption('The portal closed after an hour with nothing to do.');
+      else if (why === 'bye') caption(`The AI on ${from.name} left, and the portal closed.`);
     },
   });
   void p.connect().catch(() => { r.stop(); });
@@ -514,9 +514,9 @@ function alone(): void {
   void removePortal().catch(() => {});
 }
 
-// "blob-computers" in Claude Code and Codex on this computer, so any session there can use your other computers.
+// "blob-portal" in Claude Code and Codex on this computer, so any session there can enter your other computers (portal mode).
 // Only for the user's own Blob (not a test one), once it is linked; written again when the command changes.
-const PORTAL = 'blob-computers';
+const PORTAL = 'blob-portal';
 const portalFile = join(HOME, 'portal.json');
 async function addPortal(): Promise<void> {
   if (!OWN || !family()?.list.length) return;
@@ -540,7 +540,7 @@ async function removePortal(): Promise<void> {
 /** A new link: this computer joined your others, or another one joined this. The door opens, the AIs get the tools. */
 function linked(name: string): void {
   linkCard(null);
-  caption(`Linked with ${name}. An AI on either one can now use the other, after a Yes there.`);
+  caption(`Linked with ${name}. An AI on either one can now enter a portal to the other, once it is opened there.`);
   openDoor();
   void syncAll(family()!, keepFamily).catch(() => {});
   void addPortal().catch(() => {});

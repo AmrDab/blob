@@ -145,24 +145,24 @@ is at `/phone/` there). To run your own, deploy `relay/` (a small Cloudflare Wor
 in `phone/`) and name it in `BLOB_RELAY`. `BLOB_RELAY=''` turns phones off: Blob then says plainly that phone pairing
 isn't set up.
 
-## Your other computers
+## Portal mode
 
-Blob is a portal between your computers: an AI on one of them (Claude Code or Codex) can work on another one that has
-Blob, running commands, reading and changing files, and using its screen and apps. The other computer does not need
-Claude Code or Codex.
+Portal mode joins your computers: one Blob opens a portal, and an AI on another computer (Claude Code or Codex) enters
+it to work there, running commands, reading and changing files, and using its screen and apps. The computer with the
+portal does not need Claude Code or Codex.
 
 **Link them once.** On the computer to add, tell Blob "link this computer": it shows a code for 5 minutes. On one of
 your other computers, tell Blob "add a computer" and type the code into the card. Every computer you link this way
 knows all the others.
 
-**Then just ask.** Blob adds a `blob-computers` tool to Claude Code and Codex on each linked computer. In any session
-there, the AI can call `list_computers` (your computers, and which are on) and `use_computer` with a name. That
-computer's Blob asks "An AI on <computer> wants to use this computer … Allow?". On Yes, its `bash`, `read_file`,
-`write_file`, `edit_file`, `glob`, `grep` and screen tools appear in the session and run there, as that user.
+**Then just ask.** Blob adds `blob-portal` to Claude Code and Codex on each linked computer. In any session there, the
+AI can call `list_portals` (your computers, and which are on) and `enter_portal` with a name. That computer's Blob asks
+"Open a portal for the AI on <computer>?". On Yes, the portal opens: its `bash`, `read_file`, `write_file`,
+`edit_file`, `glob`, `grep` and screen tools appear in the session and run there, as that user.
 
-While an AI works there, that computer's bubble says "An AI on <computer> is using this computer", every step is in
-its Log, and Stop ends it at once. A session also ends after an hour with no step, when the AI's session closes, or
-when Blob closes, and the next one is asked again. One AI at a time per computer.
+While the portal is open, that computer's bubble says "Portal open: an AI on <computer> is here", every step is in its
+Log, and Close shuts it at once. A portal also closes after an hour with no step, when the AI's session ends, or when
+Blob closes, and the next one is asked again. One portal at a time per computer.
 
 **Take one out.** "Unlink this computer" takes the computer you say it on out; uninstalling Blob does too. For one you
 no longer have (lost, stolen, given away), tell Blob on any of your other computers "remove my old laptop". The others
