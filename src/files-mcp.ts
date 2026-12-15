@@ -3,10 +3,11 @@
 // onto an existing file ask the user on the bubble first (No, or no answer in 60 s, refuses).
 import { cpSync, existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import { askUser } from './ask.ts';
 import { os, osFor } from './os/index.ts';
 import { scriptTools, scriptsDir } from './scripts.ts';
+import { blobHome } from './settings.ts';
 import { MAX_COMMAND, runTool, systemExec } from './shell.ts';
 
 export interface FileDeps {
@@ -17,6 +18,8 @@ export interface FileDeps {
   /** False when the path is on another machine (a mapped network drive, an NFS or SMB mount). */
   local?: (path: string) => boolean;
   platform?: string;
+  /** Blob's own folder (settings, saved scripts and their approvals, schedule, memory); the BLOB_HOME default when absent. */
+  home?: string;
 }
 export interface ToolResult { text: string; isError: boolean }
 
@@ -46,8 +49,24 @@ function sameFile(a: string, b: string): boolean {
   } catch { return false; }
 }
 
+/** The real path of p, or of its nearest folder that exists with the rest put back, so a link cannot hide where it lands. */
+function realish(p: string): string {
+  let head = p, tail = '';
+  for (;;) {
+    try { return join(realpathSync(head), tail); } catch { /* not there yet */ }
+    const up = dirname(head);
+    if (up === head) return p;
+    tail = tail ? join(basename(head), tail) : basename(head);
+    head = up;
+  }
+}
+
 export function fileTools(deps: FileDeps) {
   const sys = osFor(deps.platform ?? os.id), bin = sys.trashName;
+  // Case is ignored everywhere: Windows and macOS paths ignore it, and refusing ~/.BLOB on Linux costs nothing.
+  const norm = (p: string) => resolve(realish(p)).toLowerCase();
+  const home = norm(deps.home ?? blobHome());
+  const within = (p: string, dir: string) => p === dir || p.startsWith(dir.endsWith(sep) ? dir : dir + sep);
   return {
     list_dir(a: { path?: unknown }): ToolResult {
       const p = fullPath(a.path);
@@ -79,6 +98,12 @@ export function fileTools(deps: FileDeps) {
       if (typeof to !== 'string') return to;
       if (!existsSync(from)) return failed('NOT_FOUND', `${from} does not exist`);
       if (from === to) return ok('Nothing to move: it is already there.');
+      // Blob's own folder holds the saved scripts and the record of which ones the user approved; a move into it
+      // could forge that record, so nothing moves in, out or over it with the files tools.
+      const f = norm(from), t = norm(to);
+      if (within(f, home) || within(t, home) || within(home, f)) {
+        return refused('BLOB_HOME', "Blob's own folder (settings, saved scripts, schedule, memory) is not moved in or out with the files tools");
+      }
       if (!existsSync(dirname(to))) return failed('NO_FOLDER', `${dirname(to)} does not exist; make_folder it first`);
       // A rename that only changes the case (Windows, macOS) is the same file: no replacing, no question.
       if (existsSync(to) && !sameFile(from, to)) {
