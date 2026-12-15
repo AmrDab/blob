@@ -15,6 +15,7 @@ import { Joiner, split } from './remote-proto.ts';
 export type Open = (url: string) => Socket;
 type Knock = { timeoutMs?: number; open?: Open };
 const DELIVER_MS = 5 * 60_000;
+const BACK_MS = 60 * 60_000;                      // the back door's longest life: two removals at once settle in minutes
 
 /**
  * Knocks once, as the room's phone: sends one message when the room's PC is there and gives back the first message
@@ -121,8 +122,9 @@ export interface DoorDeps {
 export class Door {
   private p: Pairing | null = null;
   // the door at the secret before the last switch, open (for new secrets only) while this computer still has secrets to
-  // hand out: another of yours that switched at the same time can only reach this one there
+  // hand out, for an hour at most: another of yours that switched at the same time can only reach this one there
   private back: Pairing | null = null;
+  private backTimer: ReturnType<typeof setTimeout> | undefined;
   private over = false;
   private timer: ReturnType<typeof setInterval> | undefined;
 
@@ -220,14 +222,18 @@ export class Door {
         if (now?.pending?.[id] === g) { delete now.pending[id]; this.d.save(now); }
       }
     }));
-    if (this.back && !Object.keys(this.d.family()?.pending ?? {}).length) { this.back.unpair(); this.back = null; }
+    if (this.back && !Object.keys(this.d.family()?.pending ?? {}).length) this.closeBack();
   }
+
+  private closeBack(): void { clearTimeout(this.backTimer); this.back?.unpair(); this.back = null; }
 
   /** The door at the family secret there is now; the old one stays as the back door until all is handed out. */
   private async restart(): Promise<void> {
-    this.back?.unpair();
+    this.closeBack();
     this.back = this.p;
     this.p = null;
+    this.backTimer = setTimeout(() => this.closeBack(), BACK_MS);
+    this.backTimer.unref?.();
     await this.start();
   }
 
@@ -245,9 +251,9 @@ export class Door {
     await syncAll(f, this.d.save, { open: this.d.open_ });
   }
 
-  stop(): void { this.over = true; clearInterval(this.timer); this.p?.close(); this.back?.close(); this.p = this.back = null; }
+  stop(): void { this.over = true; clearInterval(this.timer); clearTimeout(this.backTimer); this.p?.close(); this.back?.close(); this.p = this.back = null; }
   /** This computer leaves your computers (unlink, uninstall): its doors are ended at the relay. */
-  end(): void { this.over = true; clearInterval(this.timer); this.p?.unpair(); this.back?.unpair(); this.p = this.back = null; }
+  end(): void { this.over = true; clearInterval(this.timer); clearTimeout(this.backTimer); this.p?.unpair(); this.back?.unpair(); this.p = this.back = null; }
 }
 
 // ── linking a computer ──────────────────────────────────────────────────────
